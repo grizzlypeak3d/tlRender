@@ -24,7 +24,24 @@ namespace tl
         {
         case Loop::Loop:
         {
-            if (audioIsClock())
+            if (audioIsClock() && audioClock.steered)
+            {
+                // The picture timed by the wall clock and held to the
+                // sound: it wraps as without audio, and the sound on its
+                // own (see audioSteer()).
+                out = tl::loop(out, range, &looped);
+                {
+                    std::unique_lock<std::mutex> lock(audioMutex.mutex);
+                    audioLoopCount = audioMutex.loops;
+                }
+                if (looped)
+                {
+                    droppedFramesReset = true;
+                    std::unique_lock<std::mutex> lock(noAudio.mutex);
+                    noAudio.start = noAudio.start + (out - time);
+                }
+            }
+            else if (audioIsClock())
             {
                 // The audio callback wraps its own read position, so the
                 // clock arrives already inside the range and nothing here
@@ -911,6 +928,116 @@ namespace tl
             noAudio.playbackTimer = std::chrono::steady_clock::now();
         }
         noAudio.start = time;
+    }
+
+    void Player::Private::audioSteer(
+        double audioSeconds,
+        int64_t generation,
+        Playback playback,
+        double timelineSpeed,
+        OTIO_NS::RationalTime& start,
+        double& t)
+    {
+        // Seconds of the timeline a second of the clock, and a refresh.
+        const double rate = speed->get() * speedMult->get();
+        const double ratio = rate / timelineSpeed;
+        const double dir = Playback::Reverse == playback ? -1.0 : 1.0;
+        std::unique_lock<std::mutex> lock(noAudio.mutex);
+        const double framePeriod = noAudio.framePeriod;
+        const double refresh = framePeriod * ratio;
+        const auto frameTime = *noAudio.frameTime;
+        const auto seconds = [](double value)
+        {
+            return std::chrono::duration_cast<std::chrono::steady_clock::duration>(
+                std::chrono::duration<double>(value));
+        };
+        const auto picture = [&]
+        {
+            return noAudio.start.to_seconds() + dir *
+                std::chrono::duration<double>(frameTime - noAudio.playbackTimer).count() * ratio;
+        };
+
+        // The sound wraps at the loop point on its own, and the picture
+        // when its frame does: either can be a loop on from the other.
+        const OTIO_NS::TimeRange& range = inOutRange->get();
+        const double loopLength = Loop::Loop == loop->get() ?
+            range.duration().to_seconds() :
+            0.0;
+        const auto wrap = [loopLength](double value)
+        {
+            return loopLength > 0.0 ?
+                value - std::round(value / loopLength) * loopLength :
+                value;
+        };
+
+        const double frame = 1.0 / timelineSpeed;
+        std::string message;
+        double error = 0.0;
+        if (!audioClock.steered ||
+            generation != audioClock.steerGeneration ||
+            std::abs(error = wrap(picture() - audioSeconds)) > 4.0 * std::max(frame, refresh))
+        {
+            // Lined up with the sound: started at this refresh as
+            // playbackReset() does, so the frame boundaries keep clear of
+            // the refreshes, from the sound's frame, then moved by whole
+            // refreshes to within half of one of the sound. A start, a
+            // seek, or the sound jumping (a device that stalled).
+            const OTIO_NS::RationalTime audioFrame =
+                OTIO_NS::RationalTime(audioSeconds, 1.0).rescaled_to(timelineSpeed).floor();
+            noAudio.start = audioFrame;
+            noAudio.playbackTimer = frameTime -
+                seconds(clockOffset(framePeriod, 1.0 / rate) * framePeriod);
+            error = wrap(picture() - audioSeconds);
+            const double k = std::round(error / refresh);
+            noAudio.playbackTimer += seconds(dir * k * framePeriod);
+            error -= k * refresh;
+            // From the frame before when that put the frame time before
+            // the start: the count from the start is whole frames, not
+            // below it.
+            const double since = std::chrono::duration<double>(
+                frameTime - noAudio.playbackTimer).count() * ratio;
+            if (since < 0.0)
+            {
+                const double n = std::floor(since / frame);
+                noAudio.start = noAudio.start + OTIO_NS::RationalTime(dir * n, timelineSpeed);
+                noAudio.playbackTimer += seconds(n * frame / ratio);
+            }
+            audioClock.steerError = error;
+            message = ftk::Format("Audio clock: picture lined up with the sound, {0}ms").
+                arg(error * 1000.0, 2);
+        }
+        else
+        {
+            // Smoothed over a third of a second or so: the sound's
+            // position between callbacks is an estimate, and its jitter
+            // is not the clocks drifting apart.
+            audioClock.steerError += (error - audioClock.steerError) * 0.05;
+            // A refresh moves it no further than a quarter of one past
+            // the other side, so it does not come straight back.
+            const double threshold = std::max(frame / 2.0, refresh * 0.75);
+            if (std::abs(audioClock.steerError) > threshold)
+            {
+                const double k = audioClock.steerError > 0.0 ? 1.0 : -1.0;
+                noAudio.playbackTimer += seconds(dir * k * framePeriod);
+                audioClock.steerError -= k * refresh;
+                message = ftk::Format("Audio clock: picture moved a refresh {0}, {1}ms from the sound").
+                    arg(std::string(k > 0.0 ? "back" : "on")).
+                    arg((audioClock.steerError + k * refresh) * 1000.0, 2);
+            }
+        }
+        audioClock.steered = true;
+        audioClock.steerGeneration = generation;
+        start = noAudio.start;
+        t = std::chrono::duration<double>(frameTime - noAudio.playbackTimer).count() * ratio;
+        lock.unlock();
+
+        if (!message.empty())
+        {
+            if (auto logSystem = this->logSystem.lock())
+            {
+                logSystem->print("tl::Player", message);
+            }
+        }
     }
 
     OTIO_NS::RationalTime Player::Private::playEveryFrameTime(

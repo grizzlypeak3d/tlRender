@@ -79,6 +79,16 @@ namespace tl
         //! after it, where a time not shown yet will be.
         void playbackReset(const OTIO_NS::RationalTime&, bool next = false);
         void resetPlaybackTime(const OTIO_NS::RationalTime&);
+        //! Paced with audio: the wall clock, which counts the refreshes,
+        //! held to the sound at audioSeconds, and its start and seconds
+        //! since it for the frame time (see AudioClock::steered).
+        void audioSteer(
+            double audioSeconds,
+            int64_t generation,
+            Playback,
+            double timelineSpeed,
+            OTIO_NS::RationalTime& start,
+            double& t);
         void droppedFramesTick(
             const std::optional<OTIO_NS::RationalTime>& presentedTime,
             Playback,
@@ -354,6 +364,22 @@ namespace tl
             int64_t loops = 0;
             int64_t generation = -1;
             double outputLatency = 0.0;
+
+            // Paced, the picture is timed by the wall clock, which counts
+            // the refreshes as it does without audio, and held to the
+            // sound: lined up with it when the sound starts (to within
+            // half a refresh, by whole refreshes, so the frame boundaries
+            // keep clear of them), then moved a refresh when it is more
+            // than half a frame from it. Read from the sound each tick,
+            // the frame chosen at a refresh moved with when the callback
+            // ran, and on a launch whose sound put the frame boundaries on
+            // the refreshes it flipped between two frames (the Mac at 60
+            // fps, one launch in five, 40 to 80 hitches a minute).
+            bool steered = false;
+            int64_t steerGeneration = -1;
+            //! How far the picture is from the sound, in seconds of the
+            //! timeline, smoothed.
+            double steerError = 0.0;
         };
         AudioClock audioClock;
 

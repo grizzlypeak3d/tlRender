@@ -1239,8 +1239,11 @@ namespace tl
         {
             // Not kept while stopped: a start minutes later would begin
             // the clock at a refresh long gone.
-            std::unique_lock<std::mutex> lock(p.noAudio.mutex);
-            p.noAudio.frameTime.reset();
+            {
+                std::unique_lock<std::mutex> lock(p.noAudio.mutex);
+                p.noAudio.frameTime.reset();
+            }
+            p.audioClock.steered = false;
         }
         else if (timelineSpeed > 0.0)
         {
@@ -1309,13 +1312,15 @@ namespace tl
                 int64_t loops = 0;
                 int64_t generation = 0;
                 double outputLatency = 0.0;
+                bool running = false;
                 {
                     std::unique_lock<std::mutex> lock(p.audioMutex.mutex);
                     position = p.audioMutex.position;
                     loops = p.audioMutex.loops;
                     generation = p.audioMutex.generation;
                     outputLatency = p.audioMutex.outputLatency;
-                    if (p.audioMutex.positionDuration > 0.0)
+                    running = p.audioMutex.positionDuration > 0.0;
+                    if (running)
                     {
                         // Up to the block handed over, and on to the
                         // refresh the frame is for.
@@ -1355,6 +1360,26 @@ namespace tl
                     position,
                     p.sourceAudioInfo.sampleRate).
                     rescaled_to(timelineSpeed).floor();
+
+                // Paced, and once the sound is running (not held for the
+                // cache, nor waiting for its first callback after a
+                // reset): the picture by the refreshes, held to the sound.
+                if (paced && framePeriod > 0.0 && running &&
+                    p.speed->get() * p.speedMult->get() > 0.0 &&
+                    p.sourceAudioInfo.sampleRate > 0)
+                {
+                    p.audioSteer(
+                        position / static_cast<double>(p.sourceAudioInfo.sampleRate),
+                        generation,
+                        playback,
+                        timelineSpeed,
+                        start,
+                        t);
+                }
+                else
+                {
+                    p.audioClock.steered = false;
+                }
             }
             else
             {
@@ -1367,7 +1392,7 @@ namespace tl
                 const std::chrono::duration<double> diff = frameTime - playbackTimer;
                 t = diff.count() * (p.speed->get() * p.speedMult->get()) / timelineSpeed;
             }
-            if (Playback::Reverse == playback && !p.audioIsClock())
+            if (Playback::Reverse == playback && (!p.audioIsClock() || p.audioClock.steered))
             {
                 t = -t;
             }
