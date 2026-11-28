@@ -383,6 +383,39 @@ namespace tl
                     context->log("tl::Player", ss.str());
                 }
 
+#if !(defined(__APPLE__) && TARGET_OS_IPHONE)
+                // How long a block handed to SDL takes to be heard: SDL's
+                // buffers between this callback and the device, two of the
+                // device's (its CoreAudio backend queues three, refilling
+                // one as one finishes), and on macOS the device's own
+                // latency. Read ahead by that much, the sound is heard with
+                // the picture: it was 54 ms behind it on the Mac, over HDMI,
+                // 13.8 ms of that the device's and the rest SDL's buffers.
+                // iOS asks its audio session instead, every block.
+                {
+                    double latency = 0.0;
+#if defined(FTK_SDL2)
+                    if (outSpec.freq > 0)
+                    {
+                        latency = 2.0 * outSpec.samples / static_cast<double>(outSpec.freq);
+                    }
+#elif defined(FTK_SDL3)
+                    SDL_AudioSpec deviceSpec;
+                    int sampleFrames = 0;
+                    if (SDL_GetAudioDeviceFormat(
+                        SDL_GetAudioStreamDevice(sdlStream), &deviceSpec, &sampleFrames) &&
+                        deviceSpec.freq > 0)
+                    {
+                        latency = 2.0 * sampleFrames / static_cast<double>(deviceSpec.freq);
+                    }
+#endif // FTK_SDL2
+#if defined(__APPLE__)
+                    latency += getAudioDeviceLatency();
+#endif // __APPLE__
+                    audioThread.outputLatency = latency;
+                }
+#endif // TARGET_OS_IPHONE
+
                 // Started only when there is something to play; stopped,
                 // the device stays paused, as setPlayback() keeps it. See
                 // the pause there.
@@ -728,25 +761,39 @@ namespace tl
                 const size_t bufferBefore = fifoSampleCount();
                 wrapPosition();
 
-                // Get audio from the cache.
-                const int64_t t = audioThread.position -
+                // Get audio from the cache: the position moved on by the
+                // output's latency and the audio offset, wrapped into the
+                // in/out range as the position is. Not wrapped, the read
+                // ran past the out point for the latency's length before
+                // the position wrapped, and every loop glitched: with the
+                // latency counted on the desktop (57 ms on the Mac) the
+                // two second test loops played a tone 2% flat, and the
+                // clock, which is the sound's, stumbled the picture.
+                int64_t t = audioThread.position -
                     OTIO_NS::RationalTime(
                         state.audioOffset - audioThread.outputLatency, 1.0).
                     rescaled_to(inputInfo.sampleRate).value();
+                if (canWrap)
+                {
+                    t = Playback::Forward == state.playback ?
+                        rangeStart + (((t - rangeStart) % rangeSize) + rangeSize) % rangeSize :
+                        rangeEnd - (((rangeEnd - t) % rangeSize) + rangeSize) % rangeSize;
+                }
                 int64_t copySize = OTIO_NS::RationalTime(
                     bufferMax - static_cast<double>(fifoSampleCount()),
                     outputInfo.sampleRate).
                     rescaled_to(inputInfo.sampleRate).value();
 
-                // Stop the copy at the loop point. The wrap then lands on
-                // the sample instead of in the middle of a buffer, and what
+                // Stop the copy at the loop point, the position's or the
+                // read's, whichever comes first. The wrap then lands on the
+                // sample instead of in the middle of a buffer, and what
                 // follows it is read on the next time around this loop.
                 bool cutAtBoundary = false;
                 if (canWrap)
                 {
                     const int64_t boundary = Playback::Forward == state.playback ?
-                        rangeEnd - audioThread.position :
-                        audioThread.position - rangeStart;
+                        std::min(rangeEnd - audioThread.position, rangeEnd - t) :
+                        std::min(audioThread.position - rangeStart, t - rangeStart);
                     if (boundary < copySize)
                     {
                         copySize = boundary;

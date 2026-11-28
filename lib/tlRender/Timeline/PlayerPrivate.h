@@ -34,6 +34,11 @@ namespace tl
     //! is handed over, in seconds: a few milliseconds to a speaker, and
     //! up to seconds to an AirPlay receiver.
     double getAudioOutputLatency();
+#elif defined(__APPLE__)
+    //! How long the default output device takes to play a sample once it
+    //! has it, in seconds, as CoreAudio says: its latency, its safety
+    //! offset and its stream's latency (13.8 ms to the UltraStudio's HDMI).
+    double getAudioDeviceLatency();
 #endif // TARGET_OS_IPHONE
 
     struct Player::Private

@@ -65,6 +65,9 @@ if(CMAKE_SYSTEM_NAME STREQUAL "iOS")
     # The audio session's output latency, for the player's audio offset.
     list(APPEND SOURCE PlayerAudioIOS.mm)
     set_source_files_properties(PlayerAudioIOS.mm PROPERTIES COMPILE_OPTIONS "-fobjc-arc")
+elseif(APPLE)
+    # The output device's latency, from CoreAudio.
+    list(APPEND SOURCE PlayerAudioMacOS.cpp)
 endif()
 
 add_library(tlTimeline ${HEADERS} ${PRIVATE_HEADERS} ${SOURCE})
@@ -85,6 +88,8 @@ target_include_directories(tlTimeline
 target_link_libraries(tlTimeline tlIO MINIZIP::minizip-ng)
 if(CMAKE_SYSTEM_NAME STREQUAL "iOS")
     target_link_libraries(tlTimeline "-framework AVFoundation")
+elseif(APPLE)
+    target_link_libraries(tlTimeline "-framework CoreAudio")
 endif()
 
 set_target_properties(tlTimeline PROPERTIES FOLDER lib)
