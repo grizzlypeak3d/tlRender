@@ -768,10 +768,14 @@ namespace tl
                 // the position wrapped, and every loop glitched: with the
                 // latency counted on the desktop (57 ms on the Mac) the
                 // two second test loops played a tone 2% flat, and the
-                // clock, which is the sound's, stumbled the picture.
-                int64_t t = audioThread.position -
+                // clock, which is the sound's, stumbled the picture. Ahead
+                // is back in reverse: moved on regardless, the sound was
+                // twice the latency late in reverse (90 ms on the Mac),
+                // and the audio offset went the wrong way.
+                int64_t t = audioThread.position +
+                    (Playback::Forward == state.playback ? 1 : -1) *
                     OTIO_NS::RationalTime(
-                        state.audioOffset - audioThread.outputLatency, 1.0).
+                        audioThread.outputLatency - state.audioOffset, 1.0).
                     rescaled_to(inputInfo.sampleRate).value();
                 if (canWrap)
                 {

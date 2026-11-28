@@ -1027,7 +1027,15 @@ namespace tl
         }
         audioClock.steered = true;
         audioClock.steerGeneration = generation;
+        // In reverse the frame the sound is in, the one below the time,
+        // where counted back from the start it is the start's until a
+        // whole frame has gone (see Player::_tick()): from the frame
+        // before, the picture was a frame from the sound.
         start = noAudio.start;
+        if (Playback::Reverse == playback)
+        {
+            start = start - OTIO_NS::RationalTime(1.0, timelineSpeed);
+        }
         t = std::chrono::duration<double>(frameTime - noAudio.playbackTimer).count() * ratio;
         lock.unlock();
 
