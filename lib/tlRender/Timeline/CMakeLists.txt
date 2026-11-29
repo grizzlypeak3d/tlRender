@@ -2,6 +2,7 @@ set(HEADERS
     Audio.h
     AudioSystem.h
     BackgroundOptions.h
+    Bundle.h
     ColorOptions.h
     CompareOptions.h
     DetectCuts.h
@@ -35,6 +36,7 @@ set(SOURCE
     Audio.cpp
     AudioSystem.cpp
     BackgroundOptions.cpp
+    Bundle.cpp
     ColorOptions.cpp
     CompareOptions.cpp
     DetectCuts.cpp

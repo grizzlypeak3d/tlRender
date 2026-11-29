@@ -3,6 +3,7 @@
 
 #include <tlRender/TimelineTest/TimelineTest.h>
 
+#include <tlRender/Timeline/Bundle.h>
 #include <tlRender/Timeline/DetectCuts.h>
 #include <tlRender/Timeline/OTIOCompat.h>
 #include <tlRender/Timeline/OTIOVersion.h>
@@ -93,6 +94,7 @@ namespace tl
             _requestPriority();
             _markers();
             _otioCompat();
+            _bundle();
         }
 
         void TimelineTest::_otioCompat()
@@ -219,6 +221,114 @@ namespace tl
             }
             std::filesystem::remove(path);
 #endif // TLRENDER_OTIO_MARKER_COLOR
+        }
+
+        void TimelineTest::_bundle()
+        {
+            // A timeline in memory, its media found under the media folder
+            // by the end of the paths an editor's machine gave them: two
+            // files with the same name, and one not there.
+            namespace fs = std::filesystem;
+            const fs::path tmp = fs::temp_directory_path() / "TimelineTest_bundle";
+            std::error_code ec;
+            fs::remove_all(tmp, ec);
+            const fs::path media = tmp / "media";
+            for (const auto& shot : { "shot1", "shot2" })
+            {
+                fs::create_directories(media / shot);
+                std::ofstream f(media / shot / "clip.mov", std::ios::binary);
+                f << shot;
+            }
+            OTIO_NS::SerializableObject::Retainer<OTIO_NS::Timeline> timeline(
+                new OTIO_NS::Timeline("Bundle"));
+            OTIO_NS::SerializableObject::Retainer<OTIO_NS::Track> track(
+                new OTIO_NS::Track);
+            const std::vector<std::string> urls =
+            {
+                "D:\\project\\shot1\\clip.mov",
+                "/Volumes/editor/project/shot2/clip.mov",
+                "/Volumes/editor/project/shot3/other.mov"
+            };
+            for (const auto& url : urls)
+            {
+                track->append_child(new OTIO_NS::Clip(
+                    "Clip",
+                    new OTIO_NS::ExternalReference(url),
+                    OTIO_NS::TimeRange(
+                        OTIO_NS::RationalTime(0.0, 24.0),
+                        OTIO_NS::RationalTime(24.0, 24.0))));
+            }
+            timeline->tracks()->append_child(track);
+
+            const fs::path out = tmp / "out.otiod";
+            size_t calls = 0;
+            const BundleResult result = writeOTIODBundle(
+                timeline.value,
+                ftk::fromFileSystem(tmp),
+                ftk::fromFileSystem(media),
+                ftk::fromFileSystem(out),
+                [&calls](double)
+                {
+                    ++calls;
+                    return true;
+                });
+            FTK_CHECK(result.written);
+            FTK_CHECK(result.error.empty());
+            FTK_CHECK(3 == result.media);
+            FTK_CHECK(1 == result.missing.size());
+            FTK_CHECK(calls > 0);
+            FTK_CHECK(fs::is_regular_file(out / "content.otio"));
+            FTK_CHECK(fs::is_regular_file(out / "version.txt"));
+            FTK_CHECK(fs::is_regular_file(out / "media" / "clip.mov"));
+            FTK_CHECK(fs::is_regular_file(out / "media" / "clip 2.mov"));
+
+            // The timeline given is not changed.
+            const auto clips = timeline->find_clips();
+            FTK_CHECK(3 == clips.size());
+            if (3 == clips.size())
+            {
+                auto ref = dynamic_cast<OTIO_NS::ExternalReference*>(
+                    clips[0]->media_reference());
+                FTK_CHECK(ref && urls[0] == ref->target_url());
+            }
+
+            // The output is not written over.
+            FTK_CHECK(!writeOTIODBundle(
+                timeline.value,
+                ftk::fromFileSystem(tmp),
+                ftk::fromFileSystem(media),
+                ftk::fromFileSystem(out)).written);
+
+            // Relinked: pointing at the media by its path from the folder.
+            const fs::path relinked = tmp / "relinked.otio";
+            const BundleResult result2 = relinkOTIO(
+                timeline.value,
+                ftk::fromFileSystem(tmp),
+                ftk::fromFileSystem(media),
+                ftk::fromFileSystem(relinked));
+            FTK_CHECK(result2.written);
+            FTK_CHECK(1 == result2.missing.size());
+            {
+                std::ifstream f(relinked);
+                std::stringstream ss;
+                ss << f.rdbuf();
+                FTK_CHECK(ss.str().find("\"shot1/clip.mov\"") != std::string::npos);
+                FTK_CHECK(ss.str().find("\"shot2/clip.mov\"") != std::string::npos);
+            }
+
+            // Stopped: nothing left behind.
+            const fs::path stopped = tmp / "stopped.otiod";
+            const BundleResult result3 = writeOTIODBundle(
+                timeline.value,
+                ftk::fromFileSystem(tmp),
+                ftk::fromFileSystem(media),
+                ftk::fromFileSystem(stopped),
+                [](double value) { return value < 0.0; });
+            FTK_CHECK(!result3.written);
+            FTK_CHECK("Cancelled" == result3.error);
+            FTK_CHECK(!fs::exists(stopped));
+
+            fs::remove_all(tmp, ec);
         }
 
         void TimelineTest::_markers()

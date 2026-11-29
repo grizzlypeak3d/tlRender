@@ -46,6 +46,7 @@ namespace tl
             void _requestPriority(bool reverse);
             void _markers();
             void _otioCompat();
+            void _bundle();
         };
     }
 }
