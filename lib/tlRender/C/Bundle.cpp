@@ -4,6 +4,7 @@
 #include <tlRender/C/Engine.h>
 
 #include <tlRender/Core/URL.h>
+#include <tlRender/Timeline/OTIOCompat.h>
 
 #include <ftk/Core/Path.h>
 #include <ftk/Core/String.h>
@@ -566,7 +567,7 @@ static int writeBundle(
         {
             fs::create_directories(outPath.parent_path());
             OTIO_NS::ErrorStatus writeError;
-            if (!timeline->to_json_file(fromPath(outPath), &writeError) ||
+            if (!tl::toOTIOJSONFile(timeline.value, fromPath(outPath), &writeError) ||
                 OTIO_NS::is_error(writeError))
             {
                 throw std::runtime_error("Cannot write the timeline: " + writeError.details);
@@ -602,7 +603,7 @@ static int writeBundle(
                 throw std::runtime_error("Cannot write the version");
         }
         OTIO_NS::ErrorStatus writeError;
-        if (!timeline->to_json_file(fromPath(outPath / "content.otio"), &writeError) ||
+        if (!tl::toOTIOJSONFile(timeline.value, fromPath(outPath / "content.otio"), &writeError) ||
             OTIO_NS::is_error(writeError))
         {
             throw std::runtime_error("Cannot write the timeline: " + writeError.details);

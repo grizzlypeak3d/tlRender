@@ -179,6 +179,10 @@ namespace tl
         TL_UI_API ftk::Color4F getMarkerColor(const std::string&);
 #endif // TLRENDER_OTIO_MARKER_COLOR
 
+        //! Get a marker's color, with the exact color tlRender writes beside
+        //! the name brought back (see tl::getOTIOMarkerColor()).
+        TL_UI_API ftk::Color4F getMarkerColor(const OTIO_NS::Marker*);
+
         //! Get the color for an item, which is the color the OTIO item carries
         //! where it has one, and the given default otherwise.
         TL_UI_API ftk::Color4F getItemColor(

@@ -3,6 +3,8 @@
 
 #include <tlRender/UI/ItemOptions.h>
 
+#include <tlRender/Timeline/OTIOCompat.h>
+
 #include <ftk/Core/Error.h>
 #include <ftk/Core/Format.h>
 #include <ftk/Core/String.h>
@@ -54,7 +56,7 @@ namespace tl
             {
                 out.push_back({
                     marker->name(),
-                    getMarkerColor(marker->color()),
+                    getMarkerColor(marker.value),
                     marker->marked_range() });
             }
             return out;
@@ -103,6 +105,15 @@ namespace tl
             return i != colors.end() ? i->second : ftk::Color4F(0.F, 1.F, 0.F);
         }
 #endif // TLRENDER_OTIO_MARKER_COLOR
+
+        ftk::Color4F getMarkerColor(const OTIO_NS::Marker* marker)
+        {
+#if TLRENDER_OTIO_MARKER_COLOR
+            return getMarkerColor(getOTIOMarkerColor(marker));
+#else // TLRENDER_OTIO_MARKER_COLOR
+            return getMarkerColor(marker ? marker->color() : std::string());
+#endif // TLRENDER_OTIO_MARKER_COLOR
+        }
 
         ftk::Color4F getItemColor(
             const OTIO_NS::Item* otioItem,

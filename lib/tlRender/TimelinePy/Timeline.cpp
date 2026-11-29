@@ -3,6 +3,7 @@
 
 #include <tlRender/TimelinePy/Bindings.h>
 
+#include <tlRender/Timeline/OTIOCompat.h>
 #include <tlRender/Timeline/Timeline.h>
 
 #include <ftk/Core/Context.h>
@@ -114,7 +115,9 @@ namespace tl
                     {
                         return nb::module_::import_("opentimelineio.adapters")
                             .attr("read_from_string")(
-                                self.getOTIOTimeline().value->to_json_string(),
+                                // In the latest release's format, which
+                                // every opentimelineio package reads.
+                                toOTIOJSONString(self.getOTIOTimeline().value),
                                 "otio_json");
                     })
                 .def_prop_ro("path", &Timeline::getPath, nb::rv_policy::copy)

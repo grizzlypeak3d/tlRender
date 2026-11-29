@@ -927,7 +927,7 @@ namespace
             {
                 m.start -= globalStart;
             }
-            const ftk::Color4F color = tl::ui::getMarkerColor(marker->color());
+            const ftk::Color4F color = tl::ui::getMarkerColor(marker);
             m.color[0] = color.r;
             m.color[1] = color.g;
             m.color[2] = color.b;

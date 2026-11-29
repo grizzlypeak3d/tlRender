@@ -17,6 +17,7 @@ set(HEADERS
     Timeline.h
     TimelineOptions.h
     Transition.h
+    OTIOCompat.h
     OTIOVersion.h
     Util.h
     UtilInline.h
@@ -40,6 +41,7 @@ set(SOURCE
     DisplayOptions.cpp
     ForegroundOptions.cpp
     IRender.cpp
+    OTIOCompat.cpp
     Init.cpp
     Player.cpp
     PlayerAudio.cpp

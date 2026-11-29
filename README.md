@@ -206,6 +206,8 @@ read a layer whose image is `None`.
 A `Timeline` also takes an `opentimelineio.schema.Timeline` object, so a
 timeline built or edited in Python plays without being written to a file
 first.
+`Timeline.otioTimeline` hands it back as one, in the format of the latest
+OpenTimelineIO release, which every opentimelineio package reads.
 
 `OffscreenRender` draws frames the way a viewport does, a compare included,
 to an image you can write or read. A compare is a frame from each timeline,

@@ -4,6 +4,7 @@
 #include <tlRender/TimelineTest/TimelineTest.h>
 
 #include <tlRender/Timeline/DetectCuts.h>
+#include <tlRender/Timeline/OTIOCompat.h>
 #include <tlRender/Timeline/OTIOVersion.h>
 #include <tlRender/Timeline/Timeline.h>
 #include <tlRender/Timeline/Util.h>
@@ -37,6 +38,7 @@
 #include <filesystem>
 #include <limits>
 #include <map>
+#include <regex>
 #include <sstream>
 #include <thread>
 
@@ -90,6 +92,133 @@ namespace tl
             _mediaReferences();
             _requestPriority();
             _markers();
+            _otioCompat();
+        }
+
+        void TimelineTest::_otioCompat()
+        {
+#if TLRENDER_OTIO_MARKER_COLOR
+            // Written in the latest release's format: no schema newer than
+            // that release's, marker colors named, and the exact colors
+            // brought back on reading.
+            const OTIO_NS::Color sky(.4, .7, 1.0, 1.0);
+            OTIO_NS::SerializableObject::Retainer<OTIO_NS::Timeline> timeline(
+                new OTIO_NS::Timeline("Compat"));
+            OTIO_NS::SerializableObject::Retainer<OTIO_NS::Track> track(
+                new OTIO_NS::Track);
+            OTIO_NS::SerializableObject::Retainer<OTIO_NS::Clip> clip(
+                new OTIO_NS::Clip(
+                    "Clip",
+                    nullptr,
+                    OTIO_NS::TimeRange(
+                        OTIO_NS::RationalTime(0.0, 24.0),
+                        OTIO_NS::RationalTime(48.0, 24.0))));
+            const OTIO_NS::TimeRange range(
+                OTIO_NS::RationalTime(5.0, 24.0),
+                OTIO_NS::RationalTime(1.0, 24.0));
+            clip->markers().push_back(new OTIO_NS::Marker("Red", range, OTIO_NS::Color::red));
+            clip->markers().push_back(new OTIO_NS::Marker("Sky", range, sky));
+            clip->markers().push_back(new OTIO_NS::Marker(
+                "Named", range, OTIO_NS::Color(.4, .7, 1.0, 1.0, "Sky")));
+            clip->markers().push_back(new OTIO_NS::Marker("None", range, std::nullopt));
+            track->append_child(clip);
+            timeline->tracks()->append_child(track);
+            timeline->tracks()->markers().push_back(new OTIO_NS::Marker("Stack", range, sky));
+
+            OTIO_NS::ErrorStatus errorStatus;
+            const std::string json = toOTIOJSONString(timeline.value, &errorStatus);
+            FTK_CHECK(!OTIO_NS::is_error(errorStatus));
+            const OTIO_NS::schema_version_map* versions = getOTIOWriteVersions();
+            FTK_CHECK(versions);
+            if (!versions)
+                return;
+            const std::regex schemaRegex("\"OTIO_SCHEMA\"\\s*:\\s*\"(\\w+)\\.(\\d+)\"");
+            size_t schemas = 0;
+            for (auto i = std::sregex_iterator(json.begin(), json.end(), schemaRegex);
+                i != std::sregex_iterator();
+                ++i)
+            {
+                // The time types are not in the map: they have had one
+                // version.
+                const std::string name = (*i)[1].str();
+                const int version = std::stoi((*i)[2].str());
+                const auto j = versions->find(name);
+                if (j != versions->end())
+                {
+                    FTK_CHECK(version <= j->second);
+                }
+                else
+                {
+                    FTK_CHECK(
+                        ("RationalTime" == name ||
+                            "TimeRange" == name ||
+                            "TimeTransform" == name) &&
+                        1 == version);
+                }
+                ++schemas;
+            }
+            FTK_CHECK(schemas > 0);
+            FTK_CHECK(json.find("\"Marker.2\"") != std::string::npos);
+            FTK_CHECK(json.find("\"Color.") == std::string::npos);
+            FTK_CHECK(json.find("\"CYAN\"") != std::string::npos);
+
+            // The timeline written is not changed.
+            FTK_CHECK(clip->markers()[1]->color() == sky);
+            FTK_CHECK(clip->markers()[1]->color()->name().empty());
+            FTK_CHECK(clip->markers()[1]->metadata().empty());
+
+            auto read = [this](const std::string& json)
+            {
+                std::map<std::string, std::optional<OTIO_NS::Color> > out;
+                OTIO_NS::ErrorStatus errorStatus;
+                OTIO_NS::SerializableObject::Retainer<OTIO_NS::Timeline> timeline(
+                    dynamic_cast<OTIO_NS::Timeline*>(
+                        OTIO_NS::Timeline::from_json_string(json, &errorStatus)));
+                FTK_CHECK(timeline && !OTIO_NS::is_error(errorStatus));
+                if (!timeline)
+                    return out;
+                for (const auto& marker : timeline->tracks()->markers())
+                {
+                    out[marker->name()] = getOTIOMarkerColor(marker.value);
+                }
+                for (const auto& clip : timeline->find_clips())
+                {
+                    for (const auto& marker : clip->markers())
+                    {
+                        out[marker->name()] = getOTIOMarkerColor(marker.value);
+                    }
+                }
+                return out;
+            };
+            auto colors = read(json);
+            FTK_CHECK(5 == colors.size());
+            FTK_CHECK(colors["Red"] == OTIO_NS::Color::red);
+            FTK_CHECK(colors["Sky"] == sky);
+            FTK_CHECK(colors["Named"] == sky);
+            FTK_CHECK(!colors["None"].has_value());
+            FTK_CHECK(colors["Stack"] == sky);
+
+            // Another tool changing the name changes the color.
+            const std::string changed = std::regex_replace(
+                json,
+                std::regex("\"CYAN\""),
+                "\"RED\"");
+            colors = read(changed);
+            FTK_CHECK(colors["Sky"] == OTIO_NS::Color::red);
+            FTK_CHECK(colors["Stack"] == OTIO_NS::Color::red);
+
+            // The same to a file.
+            const std::filesystem::path path =
+                std::filesystem::temp_directory_path() / "TimelineTest_otioCompat.otio";
+            FTK_CHECK(toOTIOJSONFile(timeline.value, ftk::fromFileSystem(path), &errorStatus));
+            {
+                std::ifstream f(path);
+                std::stringstream ss;
+                ss << f.rdbuf();
+                FTK_CHECK(ss.str() == json);
+            }
+            std::filesystem::remove(path);
+#endif // TLRENDER_OTIO_MARKER_COLOR
         }
 
         void TimelineTest::_markers()
