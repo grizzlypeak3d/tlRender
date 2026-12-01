@@ -403,7 +403,7 @@ Requirements:
 * CMake 3.31
 * NASM (https://www.nasm.us) for compiling FFmpeg and libjpeg-turbo.
 * MSYS2 (https://www.msys2.org) for compiling FFmpeg.
-* Strawberry Perl (https://strawberryperl.com/) for compiling network support.
+* Strawberry Perl (https://strawberryperl.com/) for compiling AOM and network support.
 * Python 3.11 for compiling USD.
 
 Open the Visual Studio command console "x64 Native Tools Command Prompt for VS 2022".
