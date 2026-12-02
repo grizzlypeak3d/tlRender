@@ -78,9 +78,8 @@ namespace tl
                                     }
                                 });
                             startAtZero->setTooltip(
-                                "Count from the start: the first frame 0, or\n"
-                                "00:00:00:00, rather than the frame or timecode\n"
-                                "the media gives it.");
+                                "Start times at zero instead of the media's start frame or\n"
+                                "timecode. The duration does not change.");
                             p.menu->addAction(startAtZero);
                             p.menu->setChecked(startAtZero, p.model->isStartAtZero());
                             p.menu->open(getWindow(), p.button->getGeometry());
