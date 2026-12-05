@@ -108,7 +108,7 @@ namespace tl
             {
                 const ftk::Path path("test.png");
                 const auto prev = readSystem->getPlugin(path);
-                FTK_ASSERT(prev);
+                FTK_CHECK(prev);
                 auto plugin = TestReadPlugin::create(
                     _context->getLogSystem());
                 const size_t count = readSystem->getPlugins().size();
