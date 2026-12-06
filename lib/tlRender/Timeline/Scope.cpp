@@ -53,6 +53,24 @@ namespace tl
         const float luma2020G = .6780F;
         const float luma2020B = .0593F;
 
+        // The weights the chroma is taken with: Rec. 709's, or for a PQ
+        // picture Rec. 2020's, on the values as they are encoded.
+        struct Chroma
+        {
+            float r = 0.F;
+            float g = 0.F;
+            float b = 0.F;
+            float cbScale = 1.F;
+            float crScale = 1.F;
+        };
+
+        Chroma getChroma(ScopeScale scale)
+        {
+            return ScopeScale::Nits == scale ?
+                Chroma({ luma2020R, luma2020G, luma2020B, 1.8814F, 1.4746F }) :
+                Chroma({ .2126F, .7152F, .0722F, 1.8556F, 1.5748F });
+        }
+
         // A PQ picture's luminance as a PQ value, by tables: the curve is
         // two powers each way, which for every channel of every pixel is
         // most of a frame's time. The values are taken to light through
@@ -114,8 +132,6 @@ namespace tl
         const float lumaR = .2126F;
         const float lumaG = .7152F;
         const float lumaB = .0722F;
-        const float cbScale = 1.8556F;
-        const float crScale = 1.5748F;
 
         inline float clamp01(float value)
         {
@@ -302,8 +318,10 @@ namespace tl
 
         std::shared_ptr<ftk::Image> drawVectorscope(
             const Pixels& pixels,
-            const ftk::Size2I& size)
+            const ftk::Size2I& size,
+            ScopeScale scale)
         {
+            const Chroma chroma = getChroma(scale);
             int ox = 0;
             int oy = 0;
             int s = 0;
@@ -319,9 +337,9 @@ namespace tl
                     {
                         continue;
                     }
-                    const float luma = lumaR * rgba[0] + lumaG * rgba[1] + lumaB * rgba[2];
-                    const float cb = (rgba[2] - luma) / cbScale;
-                    const float cr = (rgba[0] - luma) / crScale;
+                    const float luma = chroma.r * rgba[0] + chroma.g * rgba[1] + chroma.b * rgba[2];
+                    const float cb = (rgba[2] - luma) / chroma.cbScale;
+                    const float cr = (rgba[0] - luma) / chroma.crScale;
                     const int column = ox + getBin(.5F + cb, s);
                     const int row = oy + (s - 1 - getBin(.5F + cr, s));
                     ++counts[static_cast<size_t>(row) * size.w + column];
@@ -426,7 +444,7 @@ namespace tl
                 out = drawWaveform(pixels, size, scope, scale);
                 break;
             case Scope::Vectorscope:
-                out = drawVectorscope(pixels, size);
+                out = drawVectorscope(pixels, size, scale);
                 break;
             case Scope::Histogram:
                 out = drawHistogram(pixels, size);
@@ -553,6 +571,7 @@ namespace tl
         case Scope::Vectorscope:
         {
             out.square = true;
+            const Chroma chroma = getChroma(scale);
             out.lines.push_back({ ftk::V2F(0.F, .5F), ftk::V2F(1.F, .5F) });
             out.lines.push_back({ ftk::V2F(.5F, 0.F), ftk::V2F(.5F, 1.F) });
             // The 75% color bars, and the circle through the furthest.
@@ -570,11 +589,11 @@ namespace tl
             for (const auto& bar : bars)
             {
                 const float luma =
-                    lumaR * bar.first[0] +
-                    lumaG * bar.first[1] +
-                    lumaB * bar.first[2];
-                const float cb = (bar.first[2] - luma) / cbScale;
-                const float cr = (bar.first[0] - luma) / crScale;
+                    chroma.r * bar.first[0] +
+                    chroma.g * bar.first[1] +
+                    chroma.b * bar.first[2];
+                const float cb = (bar.first[2] - luma) / chroma.cbScale;
+                const float cr = (bar.first[0] - luma) / chroma.crScale;
                 radius = std::max(radius, std::sqrt(cb * cb + cr * cr));
                 const ftk::V2F pos(.5F + cb, .5F - cr);
                 out.lines.push_back({

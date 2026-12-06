@@ -44,7 +44,8 @@ namespace tl
         //! with Rec. 2020 primaries: the values are still drawn as they
         //! are, which spaces them as the eye sees them, and labelled with
         //! the luminance they stand for, in nits. The waveform's luma is
-        //! the luminance, with Rec. 2020's weights on the light itself.
+        //! the luminance, with Rec. 2020's weights on the light itself,
+        //! and the vectorscope's chroma is Rec. 2020's.
         Nits,
 
         //! The values as the code values of video of a bit depth: zero to

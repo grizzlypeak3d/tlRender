@@ -367,6 +367,29 @@ namespace tl
             rows = lit(scope, size.w - 1, 0);
             FTK_CHECK(1 == rows.size() && std::abs(rows[0] - row) > 10);
 
+            // The vectorscope's chroma is Rec. 2020's: red at Cr's most,
+            // the top, and the mark for it at the same angle.
+            const float red[4] = { 1.F, 0.F, 0.F, 1.F };
+            scope = drawScope(
+                halves(pictureSize, ftk::ImageType::RGBA_F32, red, red),
+                ftk::Size2I(1001, 1001),
+                Scope::Vectorscope,
+                ScopeScale::Nits);
+            const ftk::V2I pos2020 = brightest(scope);
+            FTK_CHECK(0 == pos2020.y);
+            const int x2020 = static_cast<int>((.5F - .2627F / 1.8814F) * 1000.F + .5F);
+            FTK_CHECK(std::abs(pos2020.x - x2020) <= 1);
+            scope = drawScope(
+                halves(pictureSize, ftk::ImageType::RGBA_F32, red, red),
+                ftk::Size2I(1001, 1001),
+                Scope::Vectorscope);
+            const int x709 = static_cast<int>((.5F - .2126F / 1.8556F) * 1000.F + .5F);
+            FTK_CHECK(std::abs(brightest(scope).x - x709) <= 1);
+            FTK_CHECK(x709 != x2020);
+            FTK_CHECK(
+                getScopeGraticule(Scope::Vectorscope, ScopeScale::Nits).labels !=
+                getScopeGraticule(Scope::Vectorscope).labels);
+
             // The ends: no light and all of it.
             const float black[4] = { 0.F, 0.F, 0.F, 1.F };
             const float most[4] = { 1.F, 1.F, 1.F, 1.F };
