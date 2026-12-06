@@ -270,7 +270,13 @@ tlRender's package finds feather-tk's in the `feather_tk` package beside it.
 ## Building Dependencies
 
 A CMake super build script is provided to build all of the dependencies from
-source.
+source. When a dependency's version changes, `etc/SuperBuild/clean.py` takes it
+out of the build, with what is built on it and the files it installed, so the
+next super build builds them again:
+
+```
+python3 tlRender/etc/SuperBuild/clean.py FFmpeg
+```
 
 Build options go in `etc/Config/local.cmake`, which is not tracked. For
 example, to enable USD (building USD also requires Python 3):
