@@ -43,7 +43,7 @@ if(APPLE)
     # reads /usr/local/include, where Homebrew installs on Intel -- and
     # CMAKE_IGNORE_PREFIX_PATH does not reach that: OpenImageIO compiled
     # against an Intel runner's newer libpng headers while linking the
-    # 1.6.43 of the feather-tk wheel, and the link failed on png_get_cICP.
+    # older libpng of the feather-tk wheel, and the link failed on png_get_cICP.
     # A directory given with -I is searched before the compiler's own, so
     # naming these first is what settles which headers are read. The
     # dependencies are handed the same flags below. Once only, since the
