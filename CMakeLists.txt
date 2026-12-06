@@ -174,6 +174,10 @@ set_property(GLOBAL PROPERTY USE_FOLDERS ON)
 # Dependencies
 
 # Base dependencies
+# Threads first: static dependencies name Threads::Threads in their link
+# interfaces without finding it (lunasvg's plutovg since 3.5), and
+# feather-tk's own find is in its directory, out of this one's sight.
+find_package(Threads REQUIRED)
 find_package(ZLIB REQUIRED)
 find_package(Imath REQUIRED)
 find_package(nlohmann_json REQUIRED)
