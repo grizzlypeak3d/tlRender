@@ -27,7 +27,24 @@ namespace tl
     FTK_ENUM_IMPL(
         ScopeScale,
         "Percent",
-        "Nits");
+        "Nits",
+        "8-bit",
+        "10-bit",
+        "12-bit");
+
+    float getScopeScaleMax(ScopeScale value)
+    {
+        float out = 100.F;
+        switch (value)
+        {
+        case ScopeScale::Nits: out = 10000.F; break;
+        case ScopeScale::Code8: out = 255.F; break;
+        case ScopeScale::Code10: out = 1023.F; break;
+        case ScopeScale::Code12: out = 4095.F; break;
+        default: break;
+        }
+        return out;
+    }
 
     namespace
     {
@@ -440,6 +457,20 @@ namespace tl
                     { 10000.F, "10000" }
                 };
                 break;
+            case ScopeScale::Code8:
+            case ScopeScale::Code10:
+            case ScopeScale::Code12:
+            {
+                // The quarters as video counts them: 256, 512 and 768 of
+                // 1023.
+                const int max = static_cast<int>(getScopeScaleMax(scale));
+                for (int i = 0; i <= 4; ++i)
+                {
+                    const int value = std::min((max + 1) / 4 * i, max);
+                    out.push_back({ static_cast<float>(value), std::to_string(value) });
+                }
+                break;
+            }
             default:
                 out =
                 {
@@ -456,12 +487,14 @@ namespace tl
 
         float getScalePos(ScopeScale scale, float value)
         {
-            return ScopeScale::Nits == scale ? toPQ(value) : value / 100.F;
+            return ScopeScale::Nits == scale ?
+                toPQ(value) :
+                value / getScopeScaleMax(scale);
         }
 
         bool isOnScale(ScopeScale scale, float value)
         {
-            return value >= 0.F && value <= (ScopeScale::Nits == scale ? 10000.F : 100.F);
+            return value >= 0.F && value <= getScopeScaleMax(scale);
         }
     }
 

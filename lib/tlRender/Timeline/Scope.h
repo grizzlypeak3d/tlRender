@@ -47,10 +47,20 @@ namespace tl
         //! the luminance, with Rec. 2020's weights on the light itself.
         Nits,
 
+        //! The values as the code values of video of a bit depth: zero to
+        //! one labelled 0 to 255, 1023 or 4095.
+        Code8,
+        Code10,
+        Code12,
+
         Count,
         First = Percent
     };
     FTK_ENUM(TL_TIMELINE_API, ScopeScale);
+
+    //! Get the value a scale gives the picture's one: 100, 10000 nits, or
+    //! the highest code value.
+    TL_TIMELINE_API float getScopeScaleMax(ScopeScale);
 
     //! Draw a scope of a picture, brighter where more pixels are.
     //!
@@ -115,7 +125,8 @@ namespace tl
     //! circle at the chroma of the 75% color bars, and a mark for each of
     //! the bars, red, magenta, blue, cyan, green and yellow.
     //!
-    //! In nits the lines are at 0, 1, 10, 100, 1000 and 10000. Marks are
+    //! In nits the lines are at 0, 1, 10, 100, 1000 and 10000, and in code
+    //! values at each quarter of them. Marks are
     //! lines across the waveforms and the histogram at their values;
     //! the vectorscope has none, and one outside the scale is left out.
     TL_TIMELINE_API ScopeGraticule getScopeGraticule(

@@ -404,6 +404,22 @@ namespace tl
                 Scope::Vectorscope,
                 ScopeScale::Percent,
                 { { 50.F, "Half" } }).markLines.empty());
+
+            // Code values: the quarters, and marks where their values are.
+            FTK_CHECK(255.F == getScopeScaleMax(ScopeScale::Code8));
+            FTK_CHECK(1023.F == getScopeScaleMax(ScopeScale::Code10));
+            FTK_CHECK(4095.F == getScopeScaleMax(ScopeScale::Code12));
+            const ScopeGraticule code = getScopeGraticule(
+                Scope::Waveform,
+                ScopeScale::Code10,
+                { { 64.F, "Black" }, { 940.F, "White" }, { 1024.F, "Off" } });
+            FTK_CHECK(5 == code.lines.size());
+            FTK_CHECK("0" == code.labels[0].second);
+            FTK_CHECK("512" == code.labels[2].second);
+            FTK_CHECK("1023" == code.labels[4].second);
+            FTK_CHECK(0.F == code.labels[4].first.y);
+            FTK_CHECK(2 == code.markLines.size());
+            FTK_CHECK(std::fabs(code.markLines[1].first.y - (1.F - 940.F / 1023.F)) < .0001F);
         }
     }
 }
