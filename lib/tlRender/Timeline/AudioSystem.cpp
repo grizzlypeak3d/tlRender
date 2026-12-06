@@ -9,12 +9,7 @@
 #include <ftk/Core/String.h>
 #include <ftk/Core/Time.h>
 
-#if defined(FTK_SDL2)
-#include <SDL2/SDL.h>
-#endif // FTK_SDL2
-#if defined(FTK_SDL3)
-#include <SDL3/SDL.h>
-#endif // FTK_SDL3
+#include <tlRender/Timeline/AudioSDLPrivate.h>
 
 #include <array>
 #include <atomic>
@@ -326,42 +321,6 @@ namespace tl
     std::chrono::milliseconds AudioSystem::getTickTime() const
     {
         return timeout;
-    }
-
-    namespace
-    {
-#if defined(FTK_SDL2) || defined(FTK_SDL3)
-        //! \todo This is duplicated in AudioSystem.cpp and PlayerAudio.cpp
-        [[maybe_unused]] AudioType fromSDL(SDL_AudioFormat value)
-        {
-            AudioType out = AudioType::F32;
-            if (SDL_AUDIO_BITSIZE(value) == 8 &&
-                SDL_AUDIO_ISSIGNED(value) &&
-                !SDL_AUDIO_ISFLOAT(value))
-            {
-                out = AudioType::S8;
-            }
-            else if (SDL_AUDIO_BITSIZE(value) == 16 &&
-                SDL_AUDIO_ISSIGNED(value) &&
-                !SDL_AUDIO_ISFLOAT(value))
-            {
-                out = AudioType::S16;
-            }
-            else if (SDL_AUDIO_BITSIZE(value) == 32 &&
-                SDL_AUDIO_ISSIGNED(value) &&
-                !SDL_AUDIO_ISFLOAT(value))
-            {
-                out = AudioType::S32;
-            }
-            else if (SDL_AUDIO_BITSIZE(value) == 32 &&
-                SDL_AUDIO_ISSIGNED(value) &&
-                SDL_AUDIO_ISFLOAT(value))
-            {
-                out = AudioType::F32;
-            }
-            return out;
-        }
-#endif // FTK_SDL2
     }
 
     std::vector<AudioDeviceInfo> AudioSystem::_getDevices()

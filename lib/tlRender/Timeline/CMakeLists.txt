@@ -24,6 +24,7 @@ set(HEADERS
     UtilInline.h
     Video.h)
 set(PRIVATE_HEADERS
+    AudioSDLPrivate.h
     ColorShaders.h
     CPUColor.h
     PlayerPrivate.h
