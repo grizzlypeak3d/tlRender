@@ -9,6 +9,7 @@ set(HEADERS
     PlayerOptionsTest.h
     PlayerAudioTest.h
     PlayerTest.h
+    ScopeTest.h
     TimeUnitsTest.h
     TimelineTest.h
     UtilTest.h)
@@ -24,6 +25,7 @@ set(SOURCE
     PlayerOptionsTest.cpp
     PlayerAudioTest.cpp
     PlayerTest.cpp
+    ScopeTest.cpp
     TimeUnitsTest.cpp
     TimelineTest.cpp
     UtilTest.cpp)

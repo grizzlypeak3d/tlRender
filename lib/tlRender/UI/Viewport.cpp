@@ -146,7 +146,12 @@ namespace tl
             std::shared_ptr<ftk::Observable<std::optional<ftk::V2I> > > pick;
             std::shared_ptr<ftk::Observable<std::optional<ftk::Color4F> > > colorSample;
 
+            ftk::Size2I scopeSize;
+            bool scopeRead = false;
+            std::shared_ptr<ftk::Observable<std::shared_ptr<ftk::Image> > > scopePicture;
+
             bool doRender = false;
+            std::shared_ptr<ftk::gl::OffscreenBuffer> scopeBuffer;
             std::shared_ptr<ftk::gl::OffscreenBuffer> buffer;
             std::shared_ptr<ftk::gl::OffscreenBuffer> bgBuffer;
             std::shared_ptr<ftk::gl::OffscreenBuffer> fgBuffer;
@@ -156,6 +161,7 @@ namespace tl
             std::shared_ptr<ftk::gpu::OffscreenBuffer> gpuBuffer;
             std::shared_ptr<ftk::gpu::OffscreenBuffer> gpuBgBuffer;
             std::shared_ptr<ftk::gpu::OffscreenBuffer> gpuFgBuffer;
+            std::shared_ptr<ftk::gpu::OffscreenBuffer> gpuScopeBuffer;
 #endif // TLRENDER_GPU
             HDR_EOTF hdrTransfer = HDR_EOTF::SDR;
             float hdrWhite = 203.F;
@@ -220,6 +226,7 @@ namespace tl
             p.samplePos = ftk::Observable<ftk::V2I>::create();
             p.pick = ftk::Observable<std::optional<ftk::V2I> >::create();
             p.colorSample = ftk::Observable<std::optional<ftk::Color4F> >::create();
+            p.scopePicture = ftk::Observable<std::shared_ptr<ftk::Image> >::create();
         }
 
         Viewport::Viewport() :
@@ -1124,6 +1131,11 @@ namespace tl
                 // different image under the position, or none at all.
                 _sampleUpdate();
             }
+            if (p.scopeRead)
+            {
+                p.scopeRead = false;
+                _scopeRead();
+            }
         }
 
         void Viewport::_fpsUpdate()
@@ -1329,6 +1341,91 @@ namespace tl
                         fgOptionsTmp.grid.fontInfo.size *= p.size.displayScale;
                         fgOptionsTmp.grid.textMargin *= p.size.displayScale;
                         render->drawForeground(boxes, vm, fgOptionsTmp, compareOptions);
+                    }
+
+                    // Draw the picture for scopes: all of it, whatever
+                    // the view, at the size asked for.
+                    const ftk::Size2I renderSize = _getRenderSize();
+                    if (p.scopeSize.isValid() && renderSize.isValid())
+                    {
+                        if (ftk::gl::doCreate(
+                            p.scopeBuffer,
+                            p.scopeSize,
+                            bufferType,
+                            offscreenBufferOptions))
+                        {
+                            p.scopeBuffer = ftk::gl::OffscreenBuffer::create(
+                                p.scopeSize,
+                                bufferType,
+                                offscreenBufferOptions);
+                        }
+                        ftk::gl::OffscreenBufferBinding binding(p.scopeBuffer);
+                        render->setRenderSize(p.scopeSize);
+                        render->setViewport(ftk::Box2I(0, 0, p.scopeSize.w, p.scopeSize.h));
+                        render->clearViewport(ftk::Color4F(0.F, 0.F, 0.F, 0.F));
+                        // The whole picture is wanted. While all of it is
+                        // in view, and at least half the size asked for
+                        // there, it is already drawn: the main buffer is
+                        // scaled, which costs next to nothing. Zoomed in
+                        // past the viewport's edges, or far out, it is
+                        // drawn again, which composes the frame at its own
+                        // size a second time.
+                        const float x0 = static_cast<float>(viewPos.x);
+                        const float y0 = static_cast<float>(viewPos.y);
+                        const float x1 = static_cast<float>(viewPos.x + renderSize.w * zoom);
+                        const float y1 = static_cast<float>(viewPos.y + renderSize.h * zoom);
+                        if (x0 >= 0.F && y0 >= 0.F &&
+                            x1 <= g.w() && y1 <= g.h() &&
+                            (x1 - x0) >= p.scopeSize.w / 2 &&
+                            (y1 - y0) >= p.scopeSize.h / 2)
+                        {
+                            render->setTransform(
+                                ftk::ortho(
+                                    0.F,
+                                    static_cast<float>(p.scopeSize.w),
+                                    static_cast<float>(p.scopeSize.h),
+                                    0.F,
+                                    -1.F,
+                                    1.F) *
+                                ftk::scale(ftk::V3F(
+                                    p.scopeSize.w / (x1 - x0),
+                                    p.scopeSize.h / (y1 - y0),
+                                    1.F)) *
+                                ftk::translate(ftk::V3F(-x0, -y0, 0.F)));
+                            render->drawTexture(
+                                p.buffer->getColorID(),
+                                ftk::Box2I(0, 0, g.w(), g.h()),
+                                true,
+                                ftk::Color4F(1.F, 1.F, 1.F),
+                                ftk::AlphaBlend::None);
+                        }
+                        else
+                        {
+                            render->setTransform(
+                                ftk::ortho(
+                                    0.F,
+                                    static_cast<float>(p.scopeSize.w),
+                                    static_cast<float>(p.scopeSize.h),
+                                    0.F,
+                                    -1.F,
+                                    1.F) *
+                                ftk::scale(ftk::V3F(
+                                    p.scopeSize.w / static_cast<float>(renderSize.w),
+                                    p.scopeSize.h / static_cast<float>(renderSize.h),
+                                    1.F)));
+                            render->drawVideo(
+                                p.videoFrame,
+                                boxes,
+                                p.imageOptions->get(),
+                                p.displayOptions->get(),
+                                compareOptions,
+                                p.colorBuffer->get());
+                        }
+                        p.scopeRead = true;
+                    }
+                    else
+                    {
+                        p.scopeBuffer.reset();
                     }
                 }
                 catch (const std::exception& e)
@@ -1549,6 +1646,86 @@ namespace tl
                         fgOptionsTmp.grid.fontInfo.size *= p.size.displayScale;
                         fgOptionsTmp.grid.textMargin *= p.size.displayScale;
                         render->drawForeground(boxes, vm, fgOptionsTmp, compareOptions);
+                    }
+
+                    // The picture for scopes, as with OpenGL.
+                    const ftk::Size2I renderSize = _getRenderSize();
+                    if (p.scopeSize.isValid() && renderSize.isValid())
+                    {
+                        if (!p.gpuScopeBuffer ||
+                            p.gpuScopeBuffer->getSize() != p.scopeSize ||
+                            p.gpuScopeBuffer->getType() != bufferType)
+                        {
+                            p.gpuScopeBuffer = ftk::gpu::OffscreenBuffer::create(
+                                system,
+                                p.scopeSize,
+                                bufferType);
+                        }
+                        TargetScope scope(gpuRender, p.gpuScopeBuffer);
+                        render->setRenderSize(p.scopeSize);
+                        // The whole picture is wanted. While all of it is
+                        // in view, and at least half the size asked for
+                        // there, it is already drawn: the main buffer is
+                        // scaled, which costs next to nothing. Zoomed in
+                        // past the viewport's edges, or far out, it is
+                        // drawn again, which composes the frame at its own
+                        // size a second time.
+                        const float x0 = static_cast<float>(viewPos.x);
+                        const float y0 = static_cast<float>(viewPos.y);
+                        const float x1 = static_cast<float>(viewPos.x + renderSize.w * zoom);
+                        const float y1 = static_cast<float>(viewPos.y + renderSize.h * zoom);
+                        if (x0 >= 0.F && y0 >= 0.F &&
+                            x1 <= g.w() && y1 <= g.h() &&
+                            (x1 - x0) >= p.scopeSize.w / 2 &&
+                            (y1 - y0) >= p.scopeSize.h / 2)
+                        {
+                            render->setTransform(
+                                ftk::ortho(
+                                    0.F,
+                                    static_cast<float>(p.scopeSize.w),
+                                    static_cast<float>(p.scopeSize.h),
+                                    0.F,
+                                    -1.F,
+                                    1.F) *
+                                ftk::scale(ftk::V3F(
+                                    p.scopeSize.w / (x1 - x0),
+                                    p.scopeSize.h / (y1 - y0),
+                                    1.F)) *
+                                ftk::translate(ftk::V3F(-x0, -y0, 0.F)));
+                            render->drawTexture(
+                                p.gpuBuffer->getID(),
+                                ftk::Box2I(0, 0, g.w(), g.h()),
+                                true,
+                                ftk::Color4F(1.F, 1.F, 1.F),
+                                ftk::AlphaBlend::None);
+                        }
+                        else
+                        {
+                            render->setTransform(
+                                ftk::ortho(
+                                    0.F,
+                                    static_cast<float>(p.scopeSize.w),
+                                    static_cast<float>(p.scopeSize.h),
+                                    0.F,
+                                    -1.F,
+                                    1.F) *
+                                ftk::scale(ftk::V3F(
+                                    p.scopeSize.w / static_cast<float>(renderSize.w),
+                                    p.scopeSize.h / static_cast<float>(renderSize.h),
+                                    1.F)));
+                            render->drawVideo(
+                                p.videoFrame,
+                                boxes,
+                                p.imageOptions->get(),
+                                p.displayOptions->get(),
+                                compareOptions,
+                                p.colorBuffer->get());
+                        }
+                        p.scopeRead = true;
+                    }
+                    else
+                    {
+                        p.gpuScopeBuffer.reset();
                     }
                 }
                 catch (const std::exception& e)
@@ -2125,6 +2302,67 @@ namespace tl
                 p.compareOptions->get(),
                 !displayOptions.empty() ? displayOptions.front().aspectRatio : AspectRatioOptions(),
                 p.videoFrame);
+        }
+
+        const ftk::Size2I& Viewport::getScopeSize() const
+        {
+            return _p->scopeSize;
+        }
+
+        void Viewport::setScopeSize(const ftk::Size2I& value)
+        {
+            FTK_P();
+            if (value == p.scopeSize)
+                return;
+            p.scopeSize = value;
+            if (!p.scopeSize.isValid())
+            {
+                p.scopeRead = false;
+                p.scopePicture->setIfChanged(nullptr);
+            }
+            p.doRender = true;
+            setDrawUpdate();
+        }
+
+        std::shared_ptr<ftk::IObservable<std::shared_ptr<ftk::Image> > > Viewport::observeScopePicture() const
+        {
+            return _p->scopePicture;
+        }
+
+        void Viewport::_scopeRead()
+        {
+            FTK_P();
+            const ftk::ImageInfo info(
+                p.scopeSize,
+                ftk::ImageType::RGBA_U8 == p.colorBuffer->get() ?
+                    ftk::ImageType::RGBA_U8 :
+                    ftk::ImageType::RGBA_F32);
+            std::shared_ptr<ftk::Image> picture;
+            try
+            {
+#if defined(TLRENDER_GPU)
+                if (p.gpuScopeBuffer)
+                {
+                    if (p.gpuScopeBuffer->getSize() == info.size)
+                    {
+                        picture = p.gpuScopeBuffer->read(info);
+                    }
+                }
+                else
+#endif // TLRENDER_GPU
+                if (p.scopeBuffer && p.scopeBuffer->getSize() == info.size)
+                {
+                    picture = p.scopeBuffer->read(info);
+                }
+            }
+            catch (const std::exception& e)
+            {
+                if (auto context = getContext())
+                {
+                    context->log("tl::ui::Viewport", e.what(), ftk::LogType::Error);
+                }
+            }
+            p.scopePicture->setAlways(picture);
         }
 
         ftk::V2I Viewport::_getViewportCenter() const

@@ -17,6 +17,7 @@
 #include <tlRender/TimelineTest/PlayerOptionsTest.h>
 #include <tlRender/TimelineTest/PlayerAudioTest.h>
 #include <tlRender/TimelineTest/PlayerTest.h>
+#include <tlRender/TimelineTest/ScopeTest.h>
 #include <tlRender/TimelineTest/TimeUnitsTest.h>
 #include <tlRender/TimelineTest/TimelineTest.h>
 #include <tlRender/TimelineTest/UtilTest.h>
@@ -173,6 +174,7 @@ namespace tl
             p.tests.push_back(timeline_tests::PlayerOptionsTest::create(context));
             p.tests.push_back(timeline_tests::PlayerAudioTest::create(context));
             p.tests.push_back(timeline_tests::PlayerTest::create(context));
+            p.tests.push_back(timeline_tests::ScopeTest::create(context));
             p.tests.push_back(timeline_tests::TimeUnitsTest::create(context));
             p.tests.push_back(timeline_tests::TimelineTest::create(context));
             p.tests.push_back(timeline_tests::UtilTest::create(context));

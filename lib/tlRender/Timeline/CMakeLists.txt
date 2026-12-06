@@ -17,6 +17,7 @@ set(HEADERS
     TimeUnits.h
     Timeline.h
     TimelineOptions.h
+    Scope.h
     Transition.h
     OTIOCompat.h
     OTIOVersion.h
@@ -53,6 +54,7 @@ set(SOURCE
     ColorShaders.cpp
     CPUColor.cpp
     RenderPrivate.cpp
+    Scope.cpp
     System.cpp
     TimeUnits.cpp
     Timeline.cpp

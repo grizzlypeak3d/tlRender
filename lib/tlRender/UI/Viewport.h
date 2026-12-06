@@ -347,6 +347,27 @@ namespace tl
 
             ///@}
 
+            //! \name Scopes
+            ///@{
+
+            //! Get the size of the picture kept for scopes.
+            TL_UI_API const ftk::Size2I& getScopeSize() const;
+
+            //! Set the size of the picture kept for scopes, or a size that
+            //! is not valid, the default, for none. It is the whole
+            //! picture as the viewport draws it -- the comparison, the
+            //! color, the display options -- whatever the view position
+            //! and zoom, scaled to the size, drawn again and read back for
+            //! each frame. So it costs a small drawing and a read for every
+            //! frame, and nothing while there is none.
+            TL_UI_API void setScopeSize(const ftk::Size2I&);
+
+            //! Observe the picture kept for scopes: RGBA_U8 when that is
+            //! the color buffer and RGBA_F32 otherwise. See drawWaveform().
+            TL_UI_API std::shared_ptr<ftk::IObservable<std::shared_ptr<ftk::Image> > > observeScopePicture() const;
+
+            ///@}
+
             //! \name Input
             ///@{
 
@@ -411,6 +432,7 @@ namespace tl
             ftk::V2I _fromSourcePixel(const ftk::V2I&) const;
             void _fpsUpdate();
             void _sampleUpdate();
+            void _scopeRead();
 
             FTK_PRIVATE();
         };
