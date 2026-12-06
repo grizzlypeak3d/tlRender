@@ -4,9 +4,9 @@ include(ExternalProject)
 # it: the "apv" codec FFmpeg carries itself decodes only. FFmpeg 9 calls
 # oapvm_create() with the arguments it took before 1.0, which is what
 # FFmpeg-patch/liboapv.patch is for.
-set(openapv_VERSION "1.1.1.0")
+set(openapv_VERSION "1.1.3.0")
 set(openapv_URL "https://github.com/AcademySoftwareFoundation/openapv/archive/refs/tags/v${openapv_VERSION}.tar.gz")
-set(openapv_HASH "SHA256=956e6e2cc822c63af4c323bf86464f1186171314e67e9c5153f58bd875538470")
+set(openapv_HASH "SHA256=38f841ce44e80c40b682a5323b4f3ebc6e339b6071965bc1c705a17d46ab2fc8")
 
 # Static, like the other codecs here, and position independent because
 # FFmpeg links it into shared libraries. The command line applications are

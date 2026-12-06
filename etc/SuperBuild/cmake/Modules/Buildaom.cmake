@@ -1,7 +1,7 @@
 include(ExternalProject)
 
 set(aom_GIT_REPOSITORY "https://aomedia.googlesource.com/aom.git")
-set(aom_GIT_TAG "v3.13.3")
+set(aom_GIT_TAG "v3.15.3")
 
 set(aom_DEPS)
 if(TLRENDER_NASM)

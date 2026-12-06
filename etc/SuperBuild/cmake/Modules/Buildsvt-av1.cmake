@@ -4,9 +4,9 @@ include(ExternalProject)
 # project also lives on gitlab.com, whose git over HTTPS returns 403 often
 # enough to fail a build. The GitHub repository is the project's own mirror,
 # and NASM is already fetched from a GitHub tag archive here.
-set(svt-av1_VERSION "4.0.1")
+set(svt-av1_VERSION "4.3.1")
 set(svt-av1_URL "https://github.com/AOMediaCodec/SVT-AV1/archive/refs/tags/v${svt-av1_VERSION}.tar.gz")
-set(svt-av1_HASH "SHA256=fb3e983b82955575e01bce260d2bee6551f329db8154e4a0f69947093354d3dc")
+set(svt-av1_HASH "SHA256=ad94f481cb74821af183f37f4533fc52324b76ffbd98ec7723e282bab0cf9fc4")
 
 set(svt-av1_DEPS)
 if(TLRENDER_NASM)

@@ -4,7 +4,7 @@ include(ExternalProject)
 # build separately, so the source and the build system are two checkouts,
 # with LIBRAW_PATH pointing the second at the first.
 set(LibRaw_GIT_REPOSITORY "https://github.com/LibRaw/LibRaw.git")
-set(LibRaw_GIT_TAG "0.22.2")
+set(LibRaw_GIT_TAG "0.22.3")
 set(LibRaw_cmake_GIT_REPOSITORY "https://github.com/LibRaw/LibRaw-cmake.git")
 set(LibRaw_cmake_GIT_TAG "eb98e4325aef2ce85d2eb031c2ff18640ca616d3")
 
