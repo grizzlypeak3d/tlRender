@@ -1458,10 +1458,10 @@ namespace tl
                 _print("Skipped: no plugin reads the fixture");
                 return;
             }
-            const int frames = 101;
+            constexpr int frames = 101;
             const int ticks = 110;
             // The frame for a tick is the first at or after it.
-            const auto frameFor = [frames](int tick)
+            const auto frameFor = [](int tick)
             {
                 for (int n = 0; n < frames; ++n)
                 {

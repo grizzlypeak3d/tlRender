@@ -514,6 +514,7 @@ int main(int argc, char** argv)
                 volumeLabel, volumeButton, statusLabel, ticks, timer,
                 autoscrubOption, playOption, timeOption, mobile, loopWidget]
             {
+                (void)mobile; // Only the web build reads it.
                 if (!open->done)
                 {
                     // A remote open can take a while; the dots are the
