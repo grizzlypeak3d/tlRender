@@ -18,14 +18,19 @@ endif()
 # itself as version "unknown" -- av_version_info() is not read anywhere here,
 # and the library versions come from the source.
 #
-# FFmpeg_LIB_VERSION is the minor and micro version of this release's
-# libraries (libavcodec.63.1.102 and the rest), which the macOS install names
-# below are spelled with. A point release bumps it, so check it against
-# libavutil/version.h and its siblings when the URL moves: with the old one
-# the libraries name files that are not there, and a clean build fails at
-# its install step. The packaging matches the files rather than naming them.
-set(FFmpeg_URL https://github.com/FFmpeg/FFmpeg/archive/refs/tags/n9.0.2.tar.gz)
-set(FFmpeg_LIB_VERSION 1.102)
+# The versions of this release's libraries, which the macOS install names
+# below are spelled with. Each library has its own minor and micro version,
+# so check them against libavcodec/version.h and its siblings when the URL
+# moves: with old ones the libraries name files that are not there, and a
+# clean build fails at its install step. The packaging matches the files
+# rather than naming them.
+set(FFmpeg_URL https://github.com/FFmpeg/FFmpeg/archive/refs/tags/n9.1.tar.gz)
+set(FFmpeg_avcodec_VERSION 63.24.100)
+set(FFmpeg_avdevice_VERSION 63.5.100)
+set(FFmpeg_avformat_VERSION 63.16.100)
+set(FFmpeg_avutil_VERSION 61.19.100)
+set(FFmpeg_swresample_VERSION 7.6.100)
+set(FFmpeg_swscale_VERSION 10.5.100)
 
 set(FFmpeg_DEPS)
 if(TLRENDER_AOM)
@@ -178,6 +183,7 @@ set(FFmpeg_CONFIGURE_ARGS
     --disable-bzlib
     --disable-coreimage
     --disable-iconv
+    --disable-libcurl
     --disable-libxcb
     --disable-libxcb-shm
     --disable-libxcb-xfixes
@@ -709,64 +715,42 @@ else()
     # The install names are only for the shared libraries.
     if(APPLE AND FFmpeg_SHARED_LIBS)
         list(APPEND FFmpeg_INSTALL
-            COMMAND install_name_tool -id @rpath/libavcodec.63.${FFmpeg_LIB_VERSION}.dylib ${CMAKE_INSTALL_PREFIX}/lib/libavcodec.63.dylib
-            COMMAND install_name_tool -id @rpath/libavdevice.63.${FFmpeg_LIB_VERSION}.dylib ${CMAKE_INSTALL_PREFIX}/lib/libavdevice.63.dylib
-            COMMAND install_name_tool -id @rpath/libavformat.63.${FFmpeg_LIB_VERSION}.dylib ${CMAKE_INSTALL_PREFIX}/lib/libavformat.63.dylib
-            COMMAND install_name_tool -id @rpath/libavutil.61.${FFmpeg_LIB_VERSION}.dylib ${CMAKE_INSTALL_PREFIX}/lib/libavutil.61.dylib
-            COMMAND install_name_tool -id @rpath/libswresample.7.${FFmpeg_LIB_VERSION}.dylib ${CMAKE_INSTALL_PREFIX}/lib/libswresample.7.dylib
-            COMMAND install_name_tool -id @rpath/libswscale.10.${FFmpeg_LIB_VERSION}.dylib ${CMAKE_INSTALL_PREFIX}/lib/libswscale.10.dylib
+            COMMAND install_name_tool -id @rpath/libavcodec.${FFmpeg_avcodec_VERSION}.dylib ${CMAKE_INSTALL_PREFIX}/lib/libavcodec.63.dylib
+            COMMAND install_name_tool -id @rpath/libavdevice.${FFmpeg_avdevice_VERSION}.dylib ${CMAKE_INSTALL_PREFIX}/lib/libavdevice.63.dylib
+            COMMAND install_name_tool -id @rpath/libavformat.${FFmpeg_avformat_VERSION}.dylib ${CMAKE_INSTALL_PREFIX}/lib/libavformat.63.dylib
+            COMMAND install_name_tool -id @rpath/libavutil.${FFmpeg_avutil_VERSION}.dylib ${CMAKE_INSTALL_PREFIX}/lib/libavutil.61.dylib
+            COMMAND install_name_tool -id @rpath/libswresample.${FFmpeg_swresample_VERSION}.dylib ${CMAKE_INSTALL_PREFIX}/lib/libswresample.7.dylib
+            COMMAND install_name_tool -id @rpath/libswscale.${FFmpeg_swscale_VERSION}.dylib ${CMAKE_INSTALL_PREFIX}/lib/libswscale.10.dylib
             COMMAND install_name_tool
                 -change ${CMAKE_INSTALL_PREFIX}/lib/libswresample.7.dylib @rpath/libswresample.7.dylib
                 -change ${CMAKE_INSTALL_PREFIX}/lib/libavutil.61.dylib @rpath/libavutil.61.dylib
-                ${CMAKE_INSTALL_PREFIX}/lib/libavcodec.63.${FFmpeg_LIB_VERSION}.dylib
+                ${CMAKE_INSTALL_PREFIX}/lib/libavcodec.${FFmpeg_avcodec_VERSION}.dylib
             COMMAND install_name_tool
                 -change ${CMAKE_INSTALL_PREFIX}/lib/libswscale.10.dylib @rpath/libswscale.10.dylib
                 -change ${CMAKE_INSTALL_PREFIX}/lib/libavformat.63.dylib @rpath/libavformat.63.dylib
                 -change ${CMAKE_INSTALL_PREFIX}/lib/libavcodec.63.dylib @rpath/libavcodec.63.dylib
                 -change ${CMAKE_INSTALL_PREFIX}/lib/libswresample.7.dylib @rpath/libswresample.7.dylib
                 -change ${CMAKE_INSTALL_PREFIX}/lib/libavutil.61.dylib @rpath/libavutil.61.dylib
-                ${CMAKE_INSTALL_PREFIX}/lib/libavdevice.63.${FFmpeg_LIB_VERSION}.dylib
+                ${CMAKE_INSTALL_PREFIX}/lib/libavdevice.${FFmpeg_avdevice_VERSION}.dylib
             COMMAND install_name_tool
                 -change ${CMAKE_INSTALL_PREFIX}/lib/libavcodec.63.dylib @rpath/libavcodec.63.dylib
                 -change ${CMAKE_INSTALL_PREFIX}/lib/libswresample.7.dylib @rpath/libswresample.7.dylib
                 -change ${CMAKE_INSTALL_PREFIX}/lib/libavutil.61.dylib @rpath/libavutil.61.dylib
-                ${CMAKE_INSTALL_PREFIX}/lib/libavformat.63.${FFmpeg_LIB_VERSION}.dylib
+                ${CMAKE_INSTALL_PREFIX}/lib/libavformat.${FFmpeg_avformat_VERSION}.dylib
             COMMAND install_name_tool
                 -change ${CMAKE_INSTALL_PREFIX}/lib/libavutil.61.dylib @rpath/libavutil.61.dylib
-                ${CMAKE_INSTALL_PREFIX}/lib/libswresample.7.${FFmpeg_LIB_VERSION}.dylib
+                ${CMAKE_INSTALL_PREFIX}/lib/libswresample.${FFmpeg_swresample_VERSION}.dylib
             COMMAND install_name_tool
                 -change ${CMAKE_INSTALL_PREFIX}/lib/libavutil.61.dylib @rpath/libavutil.61.dylib
-                ${CMAKE_INSTALL_PREFIX}/lib/libswscale.10.${FFmpeg_LIB_VERSION}.dylib)
+                ${CMAKE_INSTALL_PREFIX}/lib/libswscale.${FFmpeg_swscale_VERSION}.dylib)
     endif()
 endif()
-
-# Two patches, both sent upstream; drop each one once a release carries
-# the fix.
-#
-# The subfile protocol clips a seek to thirty-two bits, so a bundled movie
-# with its moov atom past 2 GB does not open through it (FFmpeg-patch/
-# subfile.patch).
-#
-# The APV encoder calls oapvm_create() with the arguments it took before
-# OpenAPV 1.0, so it does not compile against a current OpenAPV
-# (FFmpeg-patch/liboapv.patch).
-find_package(Git REQUIRED)
 
 ExternalProject_Add(
     FFmpeg
     PREFIX ${CMAKE_CURRENT_BINARY_DIR}/FFmpeg
     DEPENDS ${FFmpeg_DEPS}
     URL ${FFmpeg_URL}
-    PATCH_COMMAND ${CMAKE_COMMAND}
-        -DGIT_EXECUTABLE=${GIT_EXECUTABLE}
-        -DPATCH_SOURCE_DIR=${CMAKE_CURRENT_BINARY_DIR}/FFmpeg/src/FFmpeg
-        -DPATCH_FILE=${CMAKE_CURRENT_SOURCE_DIR}/FFmpeg-patch/subfile.patch
-        -P ${CMAKE_CURRENT_LIST_DIR}/ApplyPatch.cmake
-    COMMAND ${CMAKE_COMMAND}
-        -DGIT_EXECUTABLE=${GIT_EXECUTABLE}
-        -DPATCH_SOURCE_DIR=${CMAKE_CURRENT_BINARY_DIR}/FFmpeg/src/FFmpeg
-        -DPATCH_FILE=${CMAKE_CURRENT_SOURCE_DIR}/FFmpeg-patch/liboapv.patch
-        -P ${CMAKE_CURRENT_LIST_DIR}/ApplyPatch.cmake
     CONFIGURE_COMMAND ${FFmpeg_CONFIGURE}
     BUILD_COMMAND ${FFmpeg_BUILD}
     INSTALL_COMMAND ${FFmpeg_INSTALL}

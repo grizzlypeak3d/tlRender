@@ -984,11 +984,10 @@ namespace tl
         {
             // FFmpeg's subfile protocol clipped a seek to thirty-two bits, so
             // a movie whose moov atom sits past 2 GB did not open through
-            // it. The superbuild patches that (FFmpeg-patch/subfile.patch);
-            // this checks the patch is in the library. The fixture is a
-            // small movie with a 3 GB hole for its mdat, which puts the moov
-            // atom past 2 GB and costs no disk: the moov is what opens the
-            // file, and opening is all that is asked.
+            // it, until FFmpeg 9.1; this checks the library has the fix. The
+            // fixture is a small movie with a 3 GB hole for its mdat, which
+            // puts the moov atom past 2 GB and costs no disk: the moov is
+            // what opens the file, and opening is all that is asked.
 #if defined(_WINDOWS)
             // A hole needs asking for on NTFS.
             _print("Skipped: needs a sparse file");

@@ -1,9 +1,7 @@
 include(ExternalProject)
 
 # The reference implementation of APV, and the only encoder FFmpeg has for
-# it: the "apv" codec FFmpeg carries itself decodes only. FFmpeg 9 calls
-# oapvm_create() with the arguments it took before 1.0, which is what
-# FFmpeg-patch/liboapv.patch is for.
+# it: the "apv" codec FFmpeg carries itself decodes only.
 set(openapv_VERSION "1.1.3.0")
 set(openapv_URL "https://github.com/AcademySoftwareFoundation/openapv/archive/refs/tags/v${openapv_VERSION}.tar.gz")
 set(openapv_HASH "SHA256=38f841ce44e80c40b682a5323b4f3ebc6e339b6071965bc1c705a17d46ab2fc8")
