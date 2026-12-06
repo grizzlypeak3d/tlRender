@@ -5,9 +5,13 @@
 
 #include <tlRender/Timeline/Scope.h>
 
+#include <tlRender/Core/HDR.h>
+
 #include <ftk/Core/Assert.h>
 #include <ftk/Core/Format.h>
 
+#include <cmath>
+#include <cstdlib>
 #include <cstring>
 #include <sstream>
 #include <vector>
@@ -32,11 +36,13 @@ namespace tl
             _vectorscope();
             _histogram();
             _graticule();
+            _nits();
         }
 
         void ScopeTest::_enums()
         {
             FTK_TEST_ENUM(Scope);
+            FTK_TEST_ENUM(ScopeScale);
         }
 
         namespace
@@ -328,6 +334,76 @@ namespace tl
             FTK_CHECK(1.F == waveform.labels.front().first.y);
             FTK_CHECK("100" == waveform.labels.back().second);
             FTK_CHECK(0.F == waveform.labels.back().first.y);
+        }
+
+        void ScopeTest::_nits()
+        {
+            const ftk::Size2I pictureSize(64, 36);
+            const ftk::Size2I size(32, 1001);
+
+            // A PQ picture's luma is its luminance: white at 100 nits is
+            // the row of 100 nits' value, and so is a color whose
+            // luminance, with Rec. 2020's weights on the light, is 100.
+            const float v100 = toPQ(100.F);
+            const float white[4] = { v100, v100, v100, 1.F };
+            const float green[4] = { 0.F, toPQ(100.F / .6780F), 0.F, 1.F };
+            auto scope = drawScope(
+                halves(pictureSize, ftk::ImageType::RGBA_F32, white, green),
+                size,
+                Scope::Waveform,
+                ScopeScale::Nits);
+            const int row = size.h - 1 - static_cast<int>(v100 * (size.h - 1) + .5F);
+            auto rows = lit(scope, 0, 0);
+            FTK_CHECK(1 == rows.size() && std::abs(rows[0] - row) <= 1);
+            rows = lit(scope, size.w - 1, 0);
+            FTK_CHECK(1 == rows.size() && std::abs(rows[0] - row) <= 1);
+
+            // In percent the same green is far from it: the weights are on
+            // the values.
+            scope = drawScope(
+                halves(pictureSize, ftk::ImageType::RGBA_F32, white, green),
+                size,
+                Scope::Waveform);
+            rows = lit(scope, size.w - 1, 0);
+            FTK_CHECK(1 == rows.size() && std::abs(rows[0] - row) > 10);
+
+            // The ends: no light and all of it.
+            const float black[4] = { 0.F, 0.F, 0.F, 1.F };
+            const float most[4] = { 1.F, 1.F, 1.F, 1.F };
+            scope = drawScope(
+                halves(pictureSize, ftk::ImageType::RGBA_U8, black, most),
+                size,
+                Scope::Waveform,
+                ScopeScale::Nits);
+            FTK_CHECK(lit(scope, 0, 0) == std::vector<int>({ size.h - 1 }));
+            FTK_CHECK(lit(scope, size.w - 1, 0) == std::vector<int>({ 0 }));
+
+            // The scale: a line at each power of ten, where its value is,
+            // and the marks apart from them, those off the scale left out.
+            const ScopeGraticule graticule = getScopeGraticule(
+                Scope::Waveform,
+                ScopeScale::Nits,
+                { { 1000.F, "MaxCLL" }, { 400.F, "MaxFALL" }, { 20000.F, "Off" } });
+            FTK_CHECK(6 == graticule.lines.size());
+            FTK_CHECK("100" == graticule.labels[3].second);
+            FTK_CHECK(std::fabs(graticule.labels[3].first.y - (1.F - v100)) < .0001F);
+            FTK_CHECK(2 == graticule.markLines.size());
+            FTK_CHECK(2 == graticule.markLabels.size());
+            FTK_CHECK("MaxCLL" == graticule.markLabels[0].second);
+            FTK_CHECK(std::fabs(graticule.markLines[0].first.y - (1.F - toPQ(1000.F))) < .0001F);
+            FTK_CHECK(getScopeGraticule(Scope::Waveform).markLines.empty());
+
+            // Marks in percent, and down the histogram.
+            const ScopeGraticule histogram = getScopeGraticule(
+                Scope::Histogram,
+                ScopeScale::Percent,
+                { { 50.F, "Half" } });
+            FTK_CHECK(1 == histogram.markLines.size());
+            FTK_CHECK(.5F == histogram.markLines[0].first.x);
+            FTK_CHECK(getScopeGraticule(
+                Scope::Vectorscope,
+                ScopeScale::Percent,
+                { { 50.F, "Half" } }).markLines.empty());
         }
     }
 }

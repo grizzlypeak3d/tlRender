@@ -25,6 +25,7 @@ namespace tl
             void _vectorscope();
             void _histogram();
             void _graticule();
+            void _nits();
         };
     }
 }

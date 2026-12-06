@@ -33,6 +33,25 @@ namespace tl
     };
     FTK_ENUM(TL_TIMELINE_API, Scope);
 
+    //! What a scope's values are read as.
+    enum class TL_TIMELINE_API_TYPE ScopeScale
+    {
+        //! The picture's values as they are, zero to one, labelled 0 to
+        //! 100.
+        Percent,
+
+        //! For a picture encoded for an HDR display, SMPTE ST 2084 (PQ)
+        //! with Rec. 2020 primaries: the values are still drawn as they
+        //! are, which spaces them as the eye sees them, and labelled with
+        //! the luminance they stand for, in nits. The waveform's luma is
+        //! the luminance, with Rec. 2020's weights on the light itself.
+        Nits,
+
+        Count,
+        First = Percent
+    };
+    FTK_ENUM(TL_TIMELINE_API, ScopeScale);
+
     //! Draw a scope of a picture, brighter where more pixels are.
     //!
     //! - The waveforms: each column is the picture's values in that
@@ -59,7 +78,18 @@ namespace tl
     TL_TIMELINE_API std::shared_ptr<ftk::Image> drawScope(
         const std::shared_ptr<ftk::Image>& picture,
         const ftk::Size2I&,
-        Scope);
+        Scope,
+        ScopeScale = ScopeScale::Percent);
+
+    //! A value to mark on a scope, in what the scale is labelled in: a
+    //! limit to judge the picture against, such as a light level.
+    struct TL_TIMELINE_API_TYPE ScopeMark
+    {
+        float value = 0.F;
+        std::string label;
+
+        bool operator == (const ScopeMark&) const = default;
+    };
 
     //! What is drawn over a scope to read it by.
     struct TL_TIMELINE_API_TYPE ScopeGraticule
@@ -70,6 +100,11 @@ namespace tl
         //! Labels and where they are.
         std::vector<std::pair<ftk::V2F, std::string> > labels;
 
+        //! The lines and labels of the marks, apart from the scale's so
+        //! that they can be told from it.
+        std::vector<std::pair<ftk::V2F, ftk::V2F> > markLines;
+        std::vector<std::pair<ftk::V2F, std::string> > markLabels;
+
         //! Whether the scope is drawn square, as the vectorscope is: the
         //! positions are then within the square in the middle.
         bool square = false;
@@ -79,7 +114,14 @@ namespace tl
     //! line at each quarter of the values; the vectorscope has its axes, a
     //! circle at the chroma of the 75% color bars, and a mark for each of
     //! the bars, red, magenta, blue, cyan, green and yellow.
-    TL_TIMELINE_API ScopeGraticule getScopeGraticule(Scope);
+    //!
+    //! In nits the lines are at 0, 1, 10, 100, 1000 and 10000. Marks are
+    //! lines across the waveforms and the histogram at their values;
+    //! the vectorscope has none, and one outside the scale is left out.
+    TL_TIMELINE_API ScopeGraticule getScopeGraticule(
+        Scope,
+        ScopeScale = ScopeScale::Percent,
+        const std::vector<ScopeMark>& = {});
 
     ///@}
 }

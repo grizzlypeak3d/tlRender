@@ -3,6 +3,8 @@
 
 #include <tlRender/Timeline/Scope.h>
 
+#include <tlRender/Core/HDR.h>
+
 #include <ftk/Core/Error.h>
 #include <ftk/Core/String.h>
 
@@ -10,7 +12,7 @@
 #include <array>
 #include <cmath>
 #include <cstring>
-#include <sstream>
+#include <memory>
 
 namespace tl
 {
@@ -22,8 +24,65 @@ namespace tl
         "Vectorscope",
         "Histogram");
 
+    FTK_ENUM_IMPL(
+        ScopeScale,
+        "Percent",
+        "Nits");
+
     namespace
     {
+        // Rec. 2020, for the luminance of a PQ picture.
+        const float luma2020R = .2627F;
+        const float luma2020G = .6780F;
+        const float luma2020B = .0593F;
+
+        // A PQ picture's luminance as a PQ value, by tables: the curve is
+        // two powers each way, which for every channel of every pixel is
+        // most of a frame's time. The values are taken to light through
+        // a table as fine as 12-bit video, and the luminance back to a row
+        // by looking up which row's share of the light it falls in.
+        class PQLuminance
+        {
+        public:
+            explicit PQLuminance(int rows)
+            {
+                _toNits.resize(4096);
+                for (size_t i = 0; i < _toNits.size(); ++i)
+                {
+                    _toNits[i] = fromPQ(i / static_cast<float>(_toNits.size() - 1));
+                }
+                // Row i holds the values that round to it: from the
+                // value half a row below it.
+                _rowNits.resize(std::max(0, rows - 1));
+                for (size_t i = 0; i < _rowNits.size(); ++i)
+                {
+                    _rowNits[i] = fromPQ((i + .5F) / static_cast<float>(rows - 1));
+                }
+            }
+
+            //! The row, counted from zero at no light, of a pixel.
+            inline int getBin(const float rgba[4]) const
+            {
+                const float nits =
+                    luma2020R * _nits(rgba[0]) +
+                    luma2020G * _nits(rgba[1]) +
+                    luma2020B * _nits(rgba[2]);
+                return static_cast<int>(
+                    std::upper_bound(_rowNits.begin(), _rowNits.end(), nits) -
+                    _rowNits.begin());
+            }
+
+        private:
+            inline float _nits(float value) const
+            {
+                const float v = value > 0.F ? (value < 1.F ? value : 1.F) : 0.F;
+                return _toNits[static_cast<size_t>(v * (_toNits.size() - 1) + .5F)];
+            }
+
+            std::vector<float> _toNits;
+            std::vector<float> _rowNits;
+        };
+
         // How bright a bin is for its count: this many times what an even
         // spread of the picture over the scope would give it is most of
         // the way to white (1 - 1/e).
@@ -154,7 +213,8 @@ namespace tl
         std::shared_ptr<ftk::Image> drawWaveform(
             const Pixels& pixels,
             const ftk::Size2I& size,
-            Scope scope)
+            Scope scope,
+            ScopeScale scale)
         {
             const int w = pixels.w();
             const int h = pixels.h();
@@ -171,6 +231,11 @@ namespace tl
                     span - 1);
             }
             std::vector<uint32_t> counts(static_cast<size_t>(size.w) * size.h * channels, 0);
+            std::unique_ptr<PQLuminance> pq;
+            if (1 == channels && ScopeScale::Nits == scale)
+            {
+                pq.reset(new PQLuminance(size.h));
+            }
             float rgba[4];
             for (int y = 0; y < h; ++y)
             {
@@ -181,7 +246,12 @@ namespace tl
                     {
                         continue;
                     }
-                    if (1 == channels)
+                    if (pq)
+                    {
+                        const int row = size.h - 1 - pq->getBin(rgba);
+                        ++counts[static_cast<size_t>(row) * size.w + columns[x]];
+                    }
+                    else if (1 == channels)
                     {
                         const float luma = lumaR * rgba[0] + lumaG * rgba[1] + lumaB * rgba[2];
                         const int row = size.h - 1 - getBin(luma, size.h);
@@ -324,7 +394,8 @@ namespace tl
     std::shared_ptr<ftk::Image> drawScope(
         const std::shared_ptr<ftk::Image>& picture,
         const ftk::Size2I& size,
-        Scope scope)
+        Scope scope,
+        ScopeScale scale)
     {
         std::shared_ptr<ftk::Image> out;
         const Pixels pixels(picture);
@@ -335,7 +406,7 @@ namespace tl
             case Scope::Waveform:
             case Scope::RGBWaveform:
             case Scope::RGBParade:
-                out = drawWaveform(pixels, size, scope);
+                out = drawWaveform(pixels, size, scope, scale);
                 break;
             case Scope::Vectorscope:
                 out = drawVectorscope(pixels, size);
@@ -349,7 +420,55 @@ namespace tl
         return out;
     }
 
-    ScopeGraticule getScopeGraticule(Scope scope)
+    namespace
+    {
+        // The values a scale has lines at, with their labels, and where a
+        // value is along the scale, from zero to one.
+        std::vector<std::pair<float, std::string> > getScaleLines(ScopeScale scale)
+        {
+            std::vector<std::pair<float, std::string> > out;
+            switch (scale)
+            {
+            case ScopeScale::Nits:
+                out =
+                {
+                    { 0.F, "0" },
+                    { 1.F, "1" },
+                    { 10.F, "10" },
+                    { 100.F, "100" },
+                    { 1000.F, "1000" },
+                    { 10000.F, "10000" }
+                };
+                break;
+            default:
+                out =
+                {
+                    { 0.F, "0" },
+                    { 25.F, "25" },
+                    { 50.F, "50" },
+                    { 75.F, "75" },
+                    { 100.F, "100" }
+                };
+                break;
+            }
+            return out;
+        }
+
+        float getScalePos(ScopeScale scale, float value)
+        {
+            return ScopeScale::Nits == scale ? toPQ(value) : value / 100.F;
+        }
+
+        bool isOnScale(ScopeScale scale, float value)
+        {
+            return value >= 0.F && value <= (ScopeScale::Nits == scale ? 10000.F : 100.F);
+        }
+    }
+
+    ScopeGraticule getScopeGraticule(
+        Scope scope,
+        ScopeScale scale,
+        const std::vector<ScopeMark>& marks)
     {
         ScopeGraticule out;
         switch (scope)
@@ -357,29 +476,45 @@ namespace tl
         case Scope::Waveform:
         case Scope::RGBWaveform:
         case Scope::RGBParade:
-            for (int i = 0; i <= 4; ++i)
+            for (const auto& line : getScaleLines(scale))
             {
-                const float y = 1.F - i / 4.F;
+                const float y = 1.F - getScalePos(scale, line.first);
                 out.lines.push_back({ ftk::V2F(0.F, y), ftk::V2F(1.F, y) });
-                std::stringstream ss;
-                ss << i * 25;
-                out.labels.push_back({ ftk::V2F(0.F, y), ss.str() });
+                out.labels.push_back({ ftk::V2F(0.F, y), line.second });
             }
             if (Scope::RGBParade == scope)
             {
                 out.lines.push_back({ ftk::V2F(1.F / 3.F, 0.F), ftk::V2F(1.F / 3.F, 1.F) });
                 out.lines.push_back({ ftk::V2F(2.F / 3.F, 0.F), ftk::V2F(2.F / 3.F, 1.F) });
             }
+            for (const auto& mark : marks)
+            {
+                if (isOnScale(scale, mark.value))
+                {
+                    const float y = 1.F - getScalePos(scale, mark.value);
+                    out.markLines.push_back({ ftk::V2F(0.F, y), ftk::V2F(1.F, y) });
+                    // At the right, clear of the scale's labels.
+                    out.markLabels.push_back({ ftk::V2F(1.F, y), mark.label });
+                }
+            }
             break;
         case Scope::Histogram:
-            for (int i = 0; i <= 4; ++i)
+            for (const auto& line : getScaleLines(scale))
             {
-                const float x = i / 4.F;
+                const float x = getScalePos(scale, line.first);
                 out.lines.push_back({ ftk::V2F(x, 0.F), ftk::V2F(x, 1.F) });
-                std::stringstream ss;
-                ss << i * 25;
                 // Along the top, clear of the bars.
-                out.labels.push_back({ ftk::V2F(x, 0.F), ss.str() });
+                out.labels.push_back({ ftk::V2F(x, 0.F), line.second });
+            }
+            for (const auto& mark : marks)
+            {
+                if (isOnScale(scale, mark.value))
+                {
+                    const float x = getScalePos(scale, mark.value);
+                    out.markLines.push_back({ ftk::V2F(x, 0.F), ftk::V2F(x, 1.F) });
+                    // Below the scale's labels.
+                    out.markLabels.push_back({ ftk::V2F(x, .12F), mark.label });
+                }
             }
             break;
         case Scope::Vectorscope:
