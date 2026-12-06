@@ -457,5 +457,48 @@ class TimelineTest(unittest.TestCase):
             self.assertEqual(rows[0][0], red)
             self.assertEqual(rows[1][0], blue)
 
+class ScopeTest(unittest.TestCase):
+
+    def test_draw(self):
+        # White is the top row of the waveform and nothing else, the top
+        # row first.
+        image = ftk.Image(8, 4, ftk.ImageType.RGBA_U8)
+        pixels = image.data
+        for y in range(4):
+            for x in range(8):
+                for c in range(4):
+                    pixels[y, x, c] = 255
+        scope = tl.drawScope(image, ftk.Size2I(16, 11), tl.Scope.Waveform)
+        self.assertEqual(scope.size, ftk.Size2I(16, 11))
+        self.assertEqual(scope.type, ftk.ImageType.RGBA_U8)
+        self.assertGreater(scope.data[0, 0, 0], 0)
+        self.assertEqual(scope.data[10, 0, 0], 0)
+
+        # The other scopes and scales draw at the size asked for.
+        for value in (tl.Scope.RGBParade, tl.Scope.Vectorscope, tl.Scope.Histogram):
+            self.assertEqual(
+                tl.drawScope(image, ftk.Size2I(32, 32), value, tl.ScopeScale.Nits).size,
+                ftk.Size2I(32, 32))
+
+        # Nothing for a picture that cannot be measured.
+        self.assertIsNone(tl.drawScope(
+            ftk.Image(8, 4, ftk.ImageType.RGB_U8),
+            ftk.Size2I(16, 11),
+            tl.Scope.Waveform))
+
+    def test_graticule(self):
+        self.assertEqual(tl.getScopeScaleMax(tl.ScopeScale._10bit), 1023)
+        mark = tl.ScopeMark()
+        mark.value = 64
+        mark.label = "Black"
+        graticule = tl.getScopeGraticule(tl.Scope.Waveform, tl.ScopeScale._10bit, [mark])
+        self.assertEqual(len(graticule.lines), 5)
+        self.assertEqual([label for pos, label in graticule.labels],
+            ["0", "256", "512", "768", "1023"])
+        self.assertEqual(len(graticule.markLines), 1)
+        self.assertEqual(graticule.markLabels[0][1], "Black")
+        self.assertFalse(graticule.square)
+        self.assertTrue(tl.getScopeGraticule(tl.Scope.Vectorscope).square)
+
 if __name__ == '__main__':
     unittest.main()

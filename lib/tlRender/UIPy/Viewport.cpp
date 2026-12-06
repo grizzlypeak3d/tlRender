@@ -39,6 +39,7 @@ namespace tl
             ftk::python::observable<std::pair<ftk::V2I, double> >(m, "ViewPosAndZoom");
             ftk::python::observable<std::optional<ftk::V2I> >(m, "OptionalV2I");
             ftk::python::observable<std::optional<ftk::Color4F> >(m, "OptionalColor4F");
+            ftk::python::observable<std::shared_ptr<ftk::Image> >(m, "Image");
             
             nb::class_<Viewport, ftk::IWidget>(
                 m, "Viewport",
@@ -232,6 +233,17 @@ namespace tl
                 .def_prop_ro(
                     "observeColorSample",
                     &Viewport::observeColorSample)
+                .def_prop_rw(
+                    "scopeSize",
+                    &Viewport::getScopeSize,
+                    &Viewport::setScopeSize,
+                    "The size of the picture kept for scopes, or a size "
+                    "that is not valid, the default, for none: the whole "
+                    "picture as the viewport draws it, whatever the view, "
+                    "read back for each frame.")
+                .def_prop_ro(
+                    "observeScopePicture",
+                    &Viewport::observeScopePicture)
                 .def(
                     "pick",
                     &Viewport::pick,

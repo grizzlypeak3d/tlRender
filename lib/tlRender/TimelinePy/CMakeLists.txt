@@ -15,6 +15,7 @@ set(SOURCE
     IRender.cpp
     Player.cpp
     PlayerOptions.cpp
+    Scope.cpp
     System.cpp
     TimeUnits.cpp
     Timeline.cpp

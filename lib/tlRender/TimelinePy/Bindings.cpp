@@ -46,6 +46,7 @@ namespace tl
             timelineSystem(m);
             timeline(m);
             detectCuts(m);
+            scope(m);
             playerOptions(m);
             player(m);
             transition(m);
