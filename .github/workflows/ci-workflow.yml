@@ -72,6 +72,9 @@ jobs:
 
     env:
       CMAKE_BUILD_PARALLEL_LEVEL: 4
+      # Without precompiled headers, so that a file that does not include
+      # what it uses fails here rather than compile on the header's account.
+      FTK_PCH: "OFF"
 
     steps:
     - uses: actions/checkout@v6

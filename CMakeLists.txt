@@ -471,6 +471,11 @@ if(TLRENDER_EXAMPLES)
     add_subdirectory(examples)
 endif()
 add_subdirectory(etc/Legal)
+# Precompiled headers for this project's targets (feather-tk's
+# cmake/ftkPrecompiledHeaders.cmake); an older feather-tk has none.
+if(COMMAND ftk_precompile_headers)
+    ftk_precompile_headers(${PROJECT_SOURCE_DIR})
+endif()
 
 include(CMakePackageConfigHelpers)
 set(INCLUDE_INSTALL_DIR include/tlRender)
