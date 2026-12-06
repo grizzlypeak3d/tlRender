@@ -1,7 +1,7 @@
 include(ExternalProject)
 
 set(OpenImageIO_GIT_REPOSITORY "https://github.com/AcademySoftwareFoundation/OpenImageIO.git")
-set(OpenImageIO_GIT_TAG "v3.1.16.0")
+set(OpenImageIO_GIT_TAG "v3.2.3.0")
 
 set(OpenImageIO_DEPS)
 if(TLRENDER_JPEG)
@@ -64,5 +64,14 @@ ExternalProject_Add(
     DEPENDS ${OpenImageIO_DEPS}
     GIT_REPOSITORY ${OpenImageIO_GIT_REPOSITORY}
     GIT_TAG ${OpenImageIO_GIT_TAG}
+    # robin-map is header only and linked privately, but a static library's
+    # installed link interface still names tsl::robin_map, which nothing
+    # installs, so a project finding OpenImageIO fails to configure. Kept to
+    # the build tree (OpenImageIO-patch/robin_map.patch).
+    PATCH_COMMAND ${CMAKE_COMMAND}
+        -DGIT_EXECUTABLE=${GIT_EXECUTABLE}
+        -DPATCH_SOURCE_DIR=${CMAKE_CURRENT_BINARY_DIR}/OpenImageIO/src/OpenImageIO
+        -DPATCH_FILE=${CMAKE_CURRENT_SOURCE_DIR}/OpenImageIO-patch/robin_map.patch
+        -P ${CMAKE_CURRENT_LIST_DIR}/ApplyPatch.cmake
     LIST_SEPARATOR |
     CMAKE_ARGS ${OpenImageIO_ARGS})

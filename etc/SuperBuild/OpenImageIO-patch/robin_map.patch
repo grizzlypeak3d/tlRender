@@ -1,0 +1,26 @@
+diff --git a/src/libOpenImageIO/CMakeLists.txt b/src/libOpenImageIO/CMakeLists.txt
+index 2dfa6dd..c9a78e0 100644
+--- a/src/libOpenImageIO/CMakeLists.txt
++++ b/src/libOpenImageIO/CMakeLists.txt
+@@ -154,7 +154,7 @@ target_link_libraries (OpenImageIO
+             ${OPENIMAGEIO_IMATH_DEPENDENCY_VISIBILITY}
+             Imath::Imath
+         PRIVATE
+-            tsl::robin_map
++            $<BUILD_INTERFACE:tsl::robin_map>
+             OpenEXR::OpenEXR
+             ${format_plugin_libs} # Add all the target link libraries from the plugins
+             OpenColorIO::OpenColorIO
+diff --git a/src/libutil/CMakeLists.txt b/src/libutil/CMakeLists.txt
+index ef0b4c7..5af5655 100644
+--- a/src/libutil/CMakeLists.txt
++++ b/src/libutil/CMakeLists.txt
+@@ -66,7 +66,7 @@ function (setup_oiio_util_library targetname)
+                 ${OPENIMAGEIO_IMATH_DEPENDENCY_VISIBILITY}
+                 Imath::Imath
+             PRIVATE
+-                tsl::robin_map
++                $<BUILD_INTERFACE:tsl::robin_map>
+                 $<TARGET_NAME_IF_EXISTS:TBB::tbb>
+                 ${CMAKE_DL_LIBS}
+             )

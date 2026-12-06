@@ -9,6 +9,7 @@ set(LEGAL
     LICENSE_coi-serviceworker.txt
     LICENSE_expat.txt
     LICENSE_FFmpeg.txt
+    LICENSE_Imath.txt
     LICENSE_LibRaw.txt
     LICENSE_libjpeg-turbo.txt
     LICENSE_libjpeg.txt

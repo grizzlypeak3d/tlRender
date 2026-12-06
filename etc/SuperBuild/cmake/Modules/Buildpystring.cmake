@@ -1,7 +1,7 @@
 include(ExternalProject)
 
 set(pystring_GIT_REPOSITORY "https://github.com/imageworks/pystring.git")
-set(pystring_GIT_TAG "v1.1.4")
+set(pystring_GIT_TAG "v1.2.0")
 
 # A shared build on Windows needs something to export. This library carries no
 # __declspec(dllexport) of its own, so it builds a DLL that exports nothing and
