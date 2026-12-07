@@ -55,6 +55,7 @@ namespace tl
             _findCommand();
             _commandLine();
             _commandLineTimecode();
+            _presetsTimecode();
             _commandMissing();
             _gif();
             _webp();
@@ -1188,6 +1189,68 @@ namespace tl
             FTK_CHECK("01:00:00:10" == i->second);
             FTK_CHECK(readInfo.videoTime.has_value());
             FTK_CHECK(OTIO_NS::RationalTime(86410.0, 24.0) == readInfo.videoTime->start_time());
+        }
+
+        void FFmpegTest::_presetsTimecode()
+        {
+            // Every built-in preset keeps the start timecode, in each
+            // container it lists: a timecode track in QuickTime and MP4, a
+            // tag in Matroska and WebM. The writer gives the timecode to the
+            // container, whatever the codec, so this is what checks that no
+            // codec and container drops it (DJV #996). GIF has nowhere to
+            // put one.
+            auto readSystem = _context->getSystem<ReadSystem>();
+            auto writePlugin = _context->getSystem<WriteSystem>()->getPlugin<ffmpeg::WritePlugin>();
+            const ftk::ImageInfo imageInfo(64, 64, ftk::ImageType::RGB_U8);
+            IOInfo info;
+            info.video.push_back(imageInfo);
+            info.videoTime = OTIO_NS::TimeRange(
+                OTIO_NS::RationalTime(0.0, 24.0),
+                OTIO_NS::RationalTime(12.0, 24.0));
+            info.tags["timecode"] = "01:00:00:10";
+            size_t count = 0;
+            for (const auto& preset : writePlugin->getWritePresets())
+            {
+                if (preset.command)
+                    continue;
+                for (const auto& ext : preset.exts)
+                {
+                    if (ext != ".mov" && ext != ".mp4" && ext != ".mkv" && ext != ".webm")
+                        continue;
+                    const ftk::Path path(ftk::fromFileSystem(
+                        _getTempDir() / ("FFmpegPresetTimecodeTest " + preset.name + ext)));
+                    auto readPlugin = readSystem->getPlugin(path);
+                    if (!readPlugin)
+                        continue;
+                    {
+                        auto write = writePlugin->write(path, info, preset.options);
+                        for (int i = 0; i < 12; ++i)
+                        {
+                            write->writeVideo(
+                                OTIO_NS::RationalTime(i, 24.0),
+                                ftk::Image::create(imageInfo));
+                        }
+                        write->finish();
+                    }
+                    IOOptions options;
+                    options["FFmpeg/CommandLine"] = "Never";
+                    auto reader = readPlugin->videoRead(path, options);
+                    FTK_CHECK(reader);
+                    const IOInfo readInfo = reader->getInfo().get();
+                    const auto i = readInfo.tags.find("timecode");
+                    const std::string timecode = i != readInfo.tags.end() ? i->second : std::string();
+                    _print(ftk::Format("{0} {1}: {2}").
+                        arg(preset.name).
+                        arg(ext).
+                        arg(!timecode.empty() ? timecode : std::string("none")));
+                    FTK_CHECK("01:00:00:10" == timecode);
+                    FTK_CHECK(readInfo.videoTime.has_value());
+                    FTK_CHECK(OTIO_NS::RationalTime(86410.0, 24.0) == readInfo.videoTime->start_time());
+                    ++count;
+                }
+            }
+            // MJPEG is in every build, the minimal one included.
+            FTK_CHECK(count > 0);
         }
 
         void FFmpegTest::_commandMissing()
