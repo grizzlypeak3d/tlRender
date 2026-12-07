@@ -392,6 +392,11 @@ namespace tl
             _p->videoCache = value;
         }
 
+        void Render::setVideoReuse(bool value)
+        {
+            _p->videoReuse = value;
+        }
+
         void Render::clearTextureCache()
         {
             _p->baseRender->clearTextureCache();

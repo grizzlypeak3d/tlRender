@@ -824,6 +824,7 @@ namespace tl
                                     glDisable(GL_BLEND);
                                     auto imageOptionsTmp = imageOptions.get() ? *imageOptions : layer.imageOptions;
                                     imageOptionsTmp.cache = p.videoCache;
+                                    imageOptionsTmp.reuse = p.videoReuse;
                                     drawLayerImage(
                                         layer.image,
                                         getBox(
@@ -844,6 +845,7 @@ namespace tl
                                     glDisable(GL_BLEND);
                                     auto imageOptionsTmp = imageOptions.get() ? *imageOptions : layer.imageOptionsB;
                                     imageOptionsTmp.cache = p.videoCache;
+                                    imageOptionsTmp.reuse = p.videoReuse;
                                     drawLayerImage(
                                         layer.imageB,
                                         getBox(
@@ -886,6 +888,7 @@ namespace tl
                             {
                                 auto imageOptionsTmp = imageOptions.get() ? *imageOptions : layer.imageOptions;
                                 imageOptionsTmp.cache = p.videoCache;
+                                imageOptionsTmp.reuse = p.videoReuse;
                                 drawLayerImage(
                                     layer.image,
                                     getBox(
@@ -900,6 +903,7 @@ namespace tl
                             {
                                 auto imageOptionsTmp = imageOptions.get() ? *imageOptions : layer.imageOptionsB;
                                 imageOptionsTmp.cache = p.videoCache;
+                                imageOptionsTmp.reuse = p.videoReuse;
                                 drawLayerImage(
                                     layer.imageB,
                                     getBox(
@@ -917,6 +921,7 @@ namespace tl
                         {
                             auto imageOptionsTmp = imageOptions.get() ? *imageOptions : layer.imageOptions;
                             imageOptionsTmp.cache = p.videoCache;
+                            imageOptionsTmp.reuse = p.videoReuse;
                             drawLayerImage(
                                 layer.image,
                                 getBox(

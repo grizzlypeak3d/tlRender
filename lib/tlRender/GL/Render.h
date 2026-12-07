@@ -53,6 +53,15 @@ namespace tl
             //! of frames already shown would only fill the cache.
             TL_GL_API void setVideoCache(bool);
 
+            //! Set whether a video frame drawn again, straight after it was
+            //! drawn, is copied to its texture again. Off by default, it
+            //! is: a frame whose pixels were changed in place is drawn as
+            //! it is. On, it is not, for whatever draws a player's frames,
+            //! which are not changed in place, more than once: a viewport
+            //! that draws the frame for the screen and again for a scope.
+            //! A 4K 16-bit frame is fifty megabytes to copy.
+            TL_GL_API void setVideoReuse(bool);
+
             //! Clear the textures kept for images and video frames, so that
             //! those drawn again are copied in again: for images whose
             //! pixels have been changed in place.

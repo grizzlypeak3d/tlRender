@@ -108,6 +108,7 @@ namespace tl
             OCIOOptions ocioOptions;
             LUTOptions lutOptions;
             bool videoCache = false;
+            bool videoReuse = false;
 
 #if defined(TLRENDER_OCIO)
             // What the options are built into, for each input color space,

@@ -1202,6 +1202,15 @@ namespace tl
             if (p.doRender)
             {
                 p.doRender = false;
+                // The player's frames are not changed in place, so one
+                // drawn twice here, for the screen and for a scope, is
+                // copied to its texture once. Only for these drawings:
+                // the renderer is the window's.
+                auto videoRender = std::dynamic_pointer_cast<gl::Render>(event.render);
+                if (videoRender)
+                {
+                    videoRender->setVideoReuse(true);
+                }
                 try
                 {
                     // Create the background and foreground buffers.
@@ -1434,6 +1443,10 @@ namespace tl
                     {
                         context->log("tl::ui::Viewport", e.what(), ftk::LogType::Error);
                     }
+                }
+                if (videoRender)
+                {
+                    videoRender->setVideoReuse(false);
                 }
             }
 
