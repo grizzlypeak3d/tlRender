@@ -4,14 +4,18 @@
 #include <tlRender/IOTest/OIIOTest.h>
 
 #include <tlRender/IO/OIIO.h>
+#include <tlRender/IO/PNG.h>
 #include <tlRender/IO/System.h>
 
 #include <ftk/Core/Assert.h>
 #include <ftk/Core/Context.h>
+#include <ftk/Core/FileIO.h>
+#include <ftk/Core/Format.h>
 #include <ftk/Core/Path.h>
 
 #include <cstring>
 #include <sstream>
+#include <vector>
 
 namespace tl
 {
@@ -110,8 +114,56 @@ namespace tl
             {}
         }
 
+        void OIIOTest::_straightAlpha()
+        {
+            // A straight alpha PNG reads back as written, a color under alpha
+            // 0 included (DJV #993). Written with the PNG plugin, which gives
+            // libpng the pixels as they are; read with OIIO's, which takes
+            // ".png" ahead of the PNG plugin where both are built.
+            auto pngWrite = _context->getSystem<WriteSystem>()->getPlugin<png::WritePlugin>();
+            auto oiioRead = _context->getSystem<ReadSystem>()->getPlugin<oiio::ReadPlugin>();
+            if (!pngWrite || !oiioRead)
+            {
+                _print("Skipped: no PNG writer or OIIO reader");
+                return;
+            }
+            const ftk::ImageInfo imageInfo(2, 1, ftk::ImageType::RGBA_U8);
+            auto image = ftk::Image::create(imageInfo);
+            const uint8_t pixels[] =
+            {
+                200, 100, 50, 0,
+                200, 100, 50, 128
+            };
+            std::memcpy(image->getData(), pixels, sizeof(pixels));
+            const ftk::Path path(ftk::fromFileSystem(_getTempDir() / "OIIOTest straight alpha.0.png"));
+            write(pngWrite, image, path, imageInfo, IOOptions());
+            auto decode = oiioRead->decode(IOOptions());
+            FTK_CHECK(decode);
+            // From the file, and from memory as a bundle reads it: the
+            // configuration that keeps the alpha has to carry the memory
+            // reader too.
+            auto fileIO = ftk::FileIO::create(path.get(), ftk::FileMode::Read);
+            std::vector<uint8_t> bytes(fileIO->getSize());
+            fileIO->read(bytes.data(), bytes.size());
+            const ftk::MemFile memory(nullptr, bytes.data(), bytes.size());
+            for (const ftk::MemFile* mem : { static_cast<const ftk::MemFile*>(nullptr), &memory })
+            {
+                const auto videoData = decode->readVideo(
+                    path.get(), mem, OTIO_NS::RationalTime(0.0, 24.0), IOOptions());
+                FTK_CHECK(videoData.image);
+                FTK_CHECK(videoData.image->getType() == ftk::ImageType::RGBA_U8);
+                const uint8_t* p = videoData.image->getData();
+                _print(ftk::Format("Read from {0}: {1} {2} {3} {4}, {5} {6} {7} {8}").
+                    arg(mem ? "memory" : "file").
+                    arg(int(p[0])).arg(int(p[1])).arg(int(p[2])).arg(int(p[3])).
+                    arg(int(p[4])).arg(int(p[5])).arg(int(p[6])).arg(int(p[7])));
+                FTK_CHECK(0 == std::memcmp(p, pixels, sizeof(pixels)));
+            }
+        }
+
         void OIIOTest::run()
         {
+            _straightAlpha();
             auto readSystem = _context->getSystem<ReadSystem>();
             auto readPlugin = readSystem->getPlugin<oiio::ReadPlugin>();
             auto writeSystem = _context->getSystem<WriteSystem>();

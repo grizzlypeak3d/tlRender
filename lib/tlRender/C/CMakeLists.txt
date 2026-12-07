@@ -19,18 +19,23 @@ endif()
 set_target_properties(tlC PROPERTIES FOLDER lib)
 set_target_properties(tlC PROPERTIES PUBLIC_HEADER "${HEADERS}")
 
+# Development files only, the libraries included: nothing an installed
+# application runs links them, so the packages leave them out (the iPad app
+# links them in the build).
 install(
     TARGETS tlC
     EXPORT tlCTargets
-    ARCHIVE DESTINATION lib
-    LIBRARY DESTINATION lib
-    RUNTIME DESTINATION bin
-    PUBLIC_HEADER DESTINATION include/tlRender/C)
+    ARCHIVE DESTINATION lib COMPONENT dev
+    LIBRARY DESTINATION lib COMPONENT dev
+    RUNTIME DESTINATION bin COMPONENT dev
+    PUBLIC_HEADER DESTINATION include/tlRender/C COMPONENT dev)
 install(
     FILES module.modulemap
-    DESTINATION include/tlRender/C)
+    DESTINATION include/tlRender/C
+    COMPONENT dev)
 install(
     EXPORT tlCTargets
     FILE tlCTargets.cmake
     DESTINATION "lib/cmake/tlRender"
-    NAMESPACE tlRender::)
+    NAMESPACE tlRender::
+    COMPONENT dev)

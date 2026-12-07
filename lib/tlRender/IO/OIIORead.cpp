@@ -116,9 +116,22 @@ namespace tl
             {
                 oiioMemReader.reset(new OIIO::Filesystem::IOMemReader(memory->p, memory->size));
             }
+            // Alpha as the file has it. OIIO associates straight alpha on
+            // read unless told not to, which turned a color under alpha 0
+            // into black and multiplied every soft edge by alpha twice
+            // (DJV #993). A file that is premultiplied stays so.
+            // With a configuration, OIIO takes the memory reader from it,
+            // not from the argument, and otherwise opens the file name.
+            OIIO::ImageSpec oiioConfig;
+            oiioConfig.attribute("oiio:UnassociatedAlpha", 1);
+            if (oiioMemReader)
+            {
+                void* ioProxy = oiioMemReader.get();
+                oiioConfig.attribute("oiio:ioproxy", OIIO::TypeDesc::PTR, &ioProxy);
+            }
             const auto oiioInput = OIIO::ImageInput::open(
                 fileName,
-                nullptr,
+                &oiioConfig,
                 oiioMemReader.get());
             if (!oiioInput)
             {
@@ -184,9 +197,22 @@ namespace tl
             {
                 oiioMemReader.reset(new OIIO::Filesystem::IOMemReader(memory->p, memory->size));
             }
+            // Alpha as the file has it. OIIO associates straight alpha on
+            // read unless told not to, which turned a color under alpha 0
+            // into black and multiplied every soft edge by alpha twice
+            // (DJV #993). A file that is premultiplied stays so.
+            // With a configuration, OIIO takes the memory reader from it,
+            // not from the argument, and otherwise opens the file name.
+            OIIO::ImageSpec oiioConfig;
+            oiioConfig.attribute("oiio:UnassociatedAlpha", 1);
+            if (oiioMemReader)
+            {
+                void* ioProxy = oiioMemReader.get();
+                oiioConfig.attribute("oiio:ioproxy", OIIO::TypeDesc::PTR, &ioProxy);
+            }
             const auto oiioInput = OIIO::ImageInput::open(
                 fileName,
-                nullptr,
+                &oiioConfig,
                 oiioMemReader.get());
             if (!oiioInput)
             {
