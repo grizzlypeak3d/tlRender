@@ -54,6 +54,7 @@ namespace tl
             _split();
             _findCommand();
             _commandLine();
+            _commandLineTimecode();
             _commandMissing();
             _gif();
             _webp();
@@ -1116,6 +1117,77 @@ namespace tl
             }
             std::filesystem::remove(bigPath);
 #endif
+        }
+
+        void FFmpegTest::_commandLineTimecode()
+        {
+            // A movie written by the command line keeps its start timecode,
+            // as one written by the library does (DJV #996). The first
+            // preset whose encoder the ffmpeg application has; VP9 is left
+            // out, since QuickTime does not take it.
+            if (ffmpeg_cmd::getVersion(IOOptions(), nullptr).empty())
+            {
+                _print("Skipped: no FFmpeg command line");
+                return;
+            }
+            const auto encoders = ffmpeg_cmd::getEncoders(IOOptions(), nullptr);
+            std::string presetName;
+            for (const auto& preset : ffmpeg_cmd::getWritePresets())
+            {
+                const auto i = std::find(preset.args.begin(), preset.args.end(), "-codec:v");
+                if (i != preset.args.end() && i + 1 != preset.args.end() &&
+                    *(i + 1) != "libvpx-vp9" &&
+                    std::find(encoders.begin(), encoders.end(), *(i + 1)) != encoders.end())
+                {
+                    presetName = preset.name;
+                    break;
+                }
+            }
+            if (presetName.empty())
+            {
+                _print("Skipped: no command line preset's encoder");
+                return;
+            }
+            _print(ftk::Format("Preset: {0}").arg(presetName));
+            const ftk::Path path(
+                ftk::fromFileSystem(_getTempDir() / "FFmpegCommandLineTimecodeTest.mov"));
+            auto readPlugin = _context->getSystem<ReadSystem>()->getPlugin(path);
+            auto writePlugin = _context->getSystem<WriteSystem>()->getPlugin(path);
+            if (!readPlugin || !writePlugin)
+            {
+                _print("Skipped: no plugin reads or writes the fixture");
+                return;
+            }
+            const ftk::ImageInfo imageInfo(16, 16, ftk::ImageType::RGB_U8);
+            IOInfo info;
+            info.video.push_back(imageInfo);
+            info.videoTime = OTIO_NS::TimeRange(
+                OTIO_NS::RationalTime(0.0, 24.0),
+                OTIO_NS::RationalTime(12.0, 24.0));
+            info.tags["timecode"] = "01:00:00:10";
+            {
+                IOOptions options;
+                options["FFmpeg/WriteCommandLine"] = "1";
+                options["FFmpeg/WritePreset"] = presetName;
+                auto write = writePlugin->write(path, info, options);
+                for (int i = 0; i < 12; ++i)
+                {
+                    write->writeVideo(
+                        OTIO_NS::RationalTime(i, 24.0),
+                        ftk::Image::create(imageInfo));
+                }
+                write->finish();
+            }
+            IOOptions options;
+            options["FFmpeg/CommandLine"] = "Never";
+            auto reader = readPlugin->videoRead(path, options);
+            FTK_CHECK(reader);
+            const IOInfo readInfo = reader->getInfo().get();
+            const auto i = readInfo.tags.find("timecode");
+            FTK_CHECK(i != readInfo.tags.end());
+            FTK_CHECK("01:00:00:10" == i->second);
+            FTK_CHECK(readInfo.videoTime.has_value());
+            FTK_CHECK(OTIO_NS::RationalTime(86410.0, 24.0) == readInfo.videoTime->start_time());
         }
 
         void FFmpegTest::_commandMissing()
