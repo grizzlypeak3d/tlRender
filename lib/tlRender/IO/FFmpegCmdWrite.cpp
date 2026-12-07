@@ -182,6 +182,14 @@ namespace tl
                 cmd.push_back("-vf");
                 cmd.push_back("scale=out_color_matrix=" + scaleMatrix + ":out_range=tv");
             }
+            // The start timecode, as the library writer gives it: a timecode
+            // track in MP4 and QuickTime, a tag in Matroska and WebM (DJV
+            // #996).
+            if (auto i = info.tags.find("timecode"); i != info.tags.end() && !i->second.empty())
+            {
+                cmd.push_back("-timecode");
+                cmd.push_back(i->second);
+            }
             if (auto i = options.find("FFmpeg/WriteArgs"); i != options.end())
             {
                 for (const auto& arg : ftk::split(i->second, ' '))

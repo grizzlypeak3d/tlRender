@@ -28,6 +28,7 @@ namespace tl
             void _conversionDepth();
             void _conversionRead();
             void _commandLine();
+            void _commandLineTimecode();
             void _commandMissing();
             void _errorCapture();
             void _gif();
