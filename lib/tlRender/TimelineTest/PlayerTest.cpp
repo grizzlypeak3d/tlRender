@@ -47,6 +47,24 @@ namespace tl
                     diff = std::chrono::steady_clock::now() - t;
                 } while (diff < playbackTime);
             }
+
+            // Tick the players for the frame time the context has, in the
+            // paced tests, which count frames against refreshes that are
+            // given rather than waited for: the players' clocks then read
+            // those times and not the wall clock.
+            //
+            // The system is ticked itself. Through the context it is
+            // ticked at most once a millisecond by the wall clock, counted
+            // from the context's own reading of it, so a test that waits a
+            // millisecond and a quarter between ticks depends on nothing
+            // holding it up for that quarter between its reading and the
+            // context's: held up, the tick after is not made, the player
+            // misses a refresh, and a frame is held and the next skipped
+            // (seen on a CI runner, once in many runs).
+            void tickPaced(const std::shared_ptr<ftk::Context>& context)
+            {
+                context->getSystem<System>()->tick();
+            }
         }
 
         PlayerTest::PlayerTest(const std::shared_ptr<ftk::Context>& context) :
@@ -1113,21 +1131,9 @@ namespace tl
                     prev = first;
                     loops = 0.0;
                 };
-                // The timeline system ticks at most once a millisecond,
-                // counted from the start of its last tick. Waited for
-                // rather than slept: on Windows a millisecond's sleep can
-                // come back a little early, the player missed that tick and
-                // caught up at the next, a frame held and one skipped.
-                auto lastTick = std::chrono::steady_clock::now();
                 const auto tickContext = [&]
                 {
-                    while (std::chrono::steady_clock::now() - lastTick <
-                        std::chrono::microseconds(1250))
-                    {
-                        ftk::sleep(std::chrono::microseconds(250));
-                    }
-                    lastTick = std::chrono::steady_clock::now();
-                    _context->tick();
+                    tickPaced(_context);
                 };
                 const auto tick = [&](int k)
                 {
@@ -1359,7 +1365,6 @@ namespace tl
                     return (player->getCurrentTime() - start).rescaled_to(rate).value();
                 };
                 uint32_t seed = 1 + phase;
-                auto lastTick = std::chrono::steady_clock::now();
                 const auto tick = [&](const std::chrono::steady_clock::time_point& t, double period)
                 {
                     seed = seed * 1664525U + 1013904223U;
@@ -1368,12 +1373,7 @@ namespace tl
                         t + std::chrono::duration_cast<std::chrono::steady_clock::duration>(
                             std::chrono::duration<double>(jitter)),
                         period);
-                    while (std::chrono::steady_clock::now() - lastTick < std::chrono::microseconds(1250))
-                    {
-                        ftk::sleep(std::chrono::microseconds(250));
-                    }
-                    lastTick = std::chrono::steady_clock::now();
-                    _context->tick();
+                    tickPaced(_context);
                     return frame();
                 };
                 const auto at = [](const std::chrono::steady_clock::time_point& base, double seconds)
