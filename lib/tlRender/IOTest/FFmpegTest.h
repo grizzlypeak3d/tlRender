@@ -33,6 +33,7 @@ namespace tl
             void _commandMissing();
             void _errorCapture();
             void _gif();
+            void _gifRate();
             void _webp();
             void _subfileSeek();
             void _pixelAspectRatio();
