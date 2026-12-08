@@ -58,6 +58,7 @@ namespace tl
             _presetsTimecode();
             _commandMissing();
             _gif();
+            _gifRate();
             _webp();
             _subfileSeek();
             _pixelAspectRatio();
@@ -827,6 +828,89 @@ namespace tl
             catch (const std::exception& e)
             {
                 _error(e.what());
+            }
+        }
+
+        void FFmpegTest::_gifRate()
+        {
+            // A GIF stores each frame's delay in hundredths of a second, so
+            // a GIF made at 6 frames a second holds 17/100 a frame. It reads
+            // back at that rate, 100/17, rather than at the 100 of the
+            // delays' clock (DJV #992); one made at 24 reads at the 25 its
+            // delays say.
+            auto writePlugin = _context->getSystem<WriteSystem>()->getPlugin<ffmpeg::WritePlugin>();
+            IOOptions options;
+            bool available = false;
+            for (const auto& preset : writePlugin->getWritePresets())
+            {
+                if ("GIF" == preset.name)
+                {
+                    options = preset.options;
+                    available = true;
+                }
+            }
+            if (!available)
+            {
+                _print("Skipped: no GIF encoder in this build");
+                return;
+            }
+            const ftk::ImageInfo imageInfo(32, 24, ftk::ImageType::RGB_U8);
+            for (const auto& rates : std::vector<std::pair<double, double> >{
+                { 3.0, 100.0 / 33.0 },
+                { 6.0, 100.0 / 17.0 },
+                { 12.0, 12.5 },
+                { 24.0, 25.0 } })
+            {
+                const ftk::Path path(ftk::fromFileSystem(
+                    _getTempDir() / ftk::Format("FFmpegGIFRateTest{0}.gif").arg(rates.first).str()));
+                const int frameCount = 2;
+                IOInfo info;
+                info.video.push_back(imageInfo);
+                info.videoTime = OTIO_NS::TimeRange(
+                    OTIO_NS::RationalTime(0.0, rates.first),
+                    OTIO_NS::RationalTime(frameCount, rates.first));
+                {
+                    auto write = writePlugin->write(path, info, options);
+                    for (int i = 0; i < frameCount; ++i)
+                    {
+                        auto image = ftk::Image::create(imageInfo);
+                        std::memset(image->getData(), i * 200, image->getByteCount());
+                        write->writeVideo(OTIO_NS::RationalTime(i, rates.first), image);
+                    }
+                }
+                auto readPlugin = _context->getSystem<ReadSystem>()->getPlugin(path);
+                if (!readPlugin)
+                {
+                    _print("Skipped reading: no plugin reads the fixture");
+                    std::filesystem::remove(ftk::toFileSystem(path.get()));
+                    continue;
+                }
+                {
+                    IOOptions readOptions;
+                    readOptions["FFmpeg/CommandLine"] = "Never";
+                    auto read = readPlugin->videoRead(path, readOptions);
+                    const IOInfo readInfo = read->getInfo().get();
+                    if (readInfo.video.empty())
+                    {
+                        _print("Skipped reading: no GIF decoder in this build");
+                    }
+                    else
+                    {
+                        FTK_CHECK(readInfo.videoTime.has_value());
+                        if (readInfo.videoTime.has_value())
+                        {
+                            const double rate = readInfo.videoTime->duration().rate();
+                            const double frames = readInfo.videoTime->duration().value();
+                            _print(ftk::Format("GIF made at {0}: {1} frames at {2}").
+                                arg(rates.first).
+                                arg(frames).
+                                arg(rate));
+                            FTK_CHECK(std::abs(rate - rates.second) / rates.second < .001);
+                            FTK_CHECK(frameCount == static_cast<int>(std::round(frames)));
+                        }
+                    }
+                }
+                std::filesystem::remove(ftk::toFileSystem(path.get()));
             }
         }
 

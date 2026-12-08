@@ -26,6 +26,7 @@ extern "C"
 #endif // __APPLE__
 
 #include <algorithm>
+#include <climits>
 #include <fstream>
 #include <iterator>
 #include <cmath>
@@ -62,7 +63,7 @@ namespace tl
             //! -- the span of the decode times over the frames between
             //! them -- or, where there is no index, from the stream's
             //! average. Zero where neither says.
-            double measuredRate(AVStream* stream)
+            AVRational measuredRate(AVStream* stream)
             {
                 const int count = avformat_index_get_entries_count(stream);
                 if (count > 1)
@@ -71,15 +72,21 @@ namespace tl
                     const AVIndexEntry* last = avformat_index_get_entry(stream, count - 1);
                     if (first && last && last->timestamp > first->timestamp)
                     {
-                        return (count - 1) /
-                            ((last->timestamp - first->timestamp) * av_q2d(stream->time_base));
+                        AVRational out = { 0, 1 };
+                        av_reduce(
+                            &out.num,
+                            &out.den,
+                            static_cast<int64_t>(count - 1) * stream->time_base.den,
+                            (last->timestamp - first->timestamp) * stream->time_base.num,
+                            INT_MAX);
+                        return out;
                     }
                 }
                 if (stream->avg_frame_rate.num > 0 && stream->avg_frame_rate.den > 0)
                 {
-                    return av_q2d(stream->avg_frame_rate);
+                    return stream->avg_frame_rate;
                 }
-                return 0.0;
+                return AVRational{ 0, 1 };
             }
 
             //! The standard rate a measured one is, if it is one.
@@ -869,7 +876,23 @@ namespace tl
                     _avSpeed = av_guess_frame_rate(_avFormatContext, avVideoStream, nullptr);
                     bool measured = false;
                     {
-                        const AVRational rate = standardRate(measuredRate(avVideoStream));
+                        const AVRational frames = measuredRate(avVideoStream);
+                        AVRational rate = frames.num > 0 ?
+                            standardRate(av_q2d(frames)) :
+                            AVRational{ 0, 1 };
+                        // A GIF stores how long each frame lasts, in
+                        // hundredths of a second, and FFmpeg's guess is
+                        // that clock: 100 frames a second. Most rates are
+                        // not a whole number of hundredths, so the frames'
+                        // rate is taken as it is when it is not a standard
+                        // one: 100/17 for a GIF made at 6 frames a second
+                        // (DJV #992).
+                        if (0 == rate.num &&
+                            frames.num > 0 &&
+                            AV_CODEC_ID_GIF == avVideoStream->codecpar->codec_id)
+                        {
+                            rate = frames;
+                        }
                         if (rate.num > 0 &&
                             std::abs(av_q2d(rate) - av_q2d(_avSpeed)) / av_q2d(rate) >= .005)
                         {
