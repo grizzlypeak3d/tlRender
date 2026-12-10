@@ -235,7 +235,7 @@ namespace tl
         }
 #endif // FTK_SDL2
 
-#if defined(FTK_SDL2) || defined(FTK_SDL3)
+#if defined(FTK_SDL2)
         //! \todo This is duplicated in AudioSystem.cpp and PlayerAudio.cpp
         AudioType fromSDL(SDL_AudioFormat value)
         {
