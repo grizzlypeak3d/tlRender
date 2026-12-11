@@ -11,6 +11,7 @@
 
 #include <ftk/UI/DrawUtil.h>
 #include <ftk/UI/IWindow.h>
+#include <ftk/UI/Window.h>
 #include <ftk/GL/Init.h>
 #include <ftk/GL/GL.h>
 #include <ftk/GL/OffscreenBuffer.h>
@@ -28,6 +29,8 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdio>
+#include <cstdlib>
 
 namespace tl
 {
@@ -532,49 +535,16 @@ namespace tl
                     p.player->observeCurrentVideo(),
                     [this](const std::vector<VideoFrame>& value)
                     {
-                        FTK_P();
-                        p.playerVideoFrame = value;
-                        p.videoFrame = withHeldFrame(value, p.heldFrame);
-
-                        // An image of another size keeps its center where
-                        // the last one's was, when the view is not framed.
-                        // Switching between files of different sizes at 1:1
-                        // otherwise leaves the image off center (DJV #931).
-                        const ftk::Size2I renderSize = _getRenderSize();
-                        if (renderSize.isValid())
+                        // A window choosing its own frame takes it in
+                        // tickEvent(), for its own display's refresh.
+                        if (auto window = std::dynamic_pointer_cast<ftk::Window>(getWindow()))
                         {
-                            if (!p.frameView->get() &&
-                                p.renderSize.isValid() &&
-                                renderSize != p.renderSize)
+                            if (window->getFrameTime())
                             {
-                                const double zoom = p.zoom->get();
-                                const ftk::V2I& pos = p.viewPos->get();
-                                setViewPosAndZoom(
-                                    ftk::V2I(
-                                        pos.x - std::round((renderSize.w - p.renderSize.w) * zoom / 2.0),
-                                        pos.y - std::round((renderSize.h - p.renderSize.h) * zoom / 2.0)),
-                                    zoom);
+                                return;
                             }
-                            p.renderSize = renderSize;
                         }
-
-                        if (p.resampleOnFrames)
-                        {
-                            // The frames a comparison had to read to be
-                            // shown, which arrive after the comparison
-                            // itself changed.
-                            p.resampleOnFrames = false;
-                            p.resample = Private::Resample::Wait;
-                        }
-
-                        if (p.fpsData.has_value())
-                        {
-                            p.fpsData->frameCount = p.fpsData->frameCount + 1;
-                            _fpsUpdate();
-                        }
-
-                        p.doRender = true;
-                        setDrawUpdate();
+                        _videoFrameUpdate(value);
                     });
 
                 p.droppedFramesObserver = ftk::Observer<size_t>::create(
@@ -1121,6 +1091,33 @@ namespace tl
         {
             IWidget::tickEvent(parentsVisible, parentsEnabled, event);
             FTK_P();
+            // Each window choosing its own frame: one on a display at
+            // another rate than the paced one's shows the frame for its own
+            // next refresh (ftk::Window::getFrameTime()).
+            if (p.player)
+            {
+                if (auto window = std::dynamic_pointer_cast<ftk::Window>(getWindow()))
+                {
+                    if (const auto& frameTime = window->getFrameTime())
+                    {
+                        if (const auto time = p.player->getTimeAt(*frameTime))
+                        {
+                            const auto video = p.player->getVideoAt(*time);
+                            if (!video.empty() && video != p.playerVideoFrame)
+                            {
+                                _videoFrameUpdate(video);
+                            }
+                            static const bool logMiss = std::getenv("TL_LOG_FRAME_AT") != nullptr;
+                            if (logMiss && video.empty())
+                            {
+                                fprintf(stderr, "frame at: missed %s (current %s)\n",
+                                    time->to_timecode().c_str(),
+                                    p.player->getCurrentTime().to_timecode().c_str());
+                            }
+                        }
+                    }
+                }
+            }
             // Here as well as when a frame arrives: while playback is stalled
             // none do, and the rate would stay at the last one measured.
             _fpsUpdate();
@@ -1136,6 +1133,53 @@ namespace tl
                 p.scopeRead = false;
                 _scopeRead();
             }
+        }
+
+        void Viewport::_videoFrameUpdate(const std::vector<VideoFrame>& value)
+        {
+            FTK_P();
+            p.playerVideoFrame = value;
+            p.videoFrame = withHeldFrame(value, p.heldFrame);
+
+            // An image of another size keeps its center where
+            // the last one's was, when the view is not framed.
+            // Switching between files of different sizes at 1:1
+            // otherwise leaves the image off center (DJV #931).
+            const ftk::Size2I renderSize = _getRenderSize();
+            if (renderSize.isValid())
+            {
+                if (!p.frameView->get() &&
+                    p.renderSize.isValid() &&
+                    renderSize != p.renderSize)
+                {
+                    const double zoom = p.zoom->get();
+                    const ftk::V2I& pos = p.viewPos->get();
+                    setViewPosAndZoom(
+                        ftk::V2I(
+                            pos.x - std::round((renderSize.w - p.renderSize.w) * zoom / 2.0),
+                            pos.y - std::round((renderSize.h - p.renderSize.h) * zoom / 2.0)),
+                        zoom);
+                }
+                p.renderSize = renderSize;
+            }
+
+            if (p.resampleOnFrames)
+            {
+                // The frames a comparison had to read to be
+                // shown, which arrive after the comparison
+                // itself changed.
+                p.resampleOnFrames = false;
+                p.resample = Private::Resample::Wait;
+            }
+
+            if (p.fpsData.has_value())
+            {
+                p.fpsData->frameCount = p.fpsData->frameCount + 1;
+                _fpsUpdate();
+            }
+
+            p.doRender = true;
+            setDrawUpdate();
         }
 
         void Viewport::_fpsUpdate()

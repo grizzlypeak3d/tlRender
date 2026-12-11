@@ -485,5 +485,18 @@ namespace tl
             std::mutex mutex;
         };
         NoAudio noAudio;
+
+        //! The clock as the last tick read it, for getTimeAt().
+        struct ClockRead
+        {
+            bool valid = false;
+            std::chrono::steady_clock::time_point frameTime;
+            OTIO_NS::RationalTime start;
+            double t = 0.0;
+            double dir = 1.0;
+            double ratio = 1.0;
+            double timelineSpeed = 0.0;
+        };
+        ClockRead clockRead;
     };
 }

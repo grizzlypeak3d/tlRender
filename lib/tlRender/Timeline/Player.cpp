@@ -1083,6 +1083,40 @@ namespace tl
         return _p->currentVideoFrame;
     }
 
+    std::optional<OTIO_NS::RationalTime> Player::getTimeAt(
+        const std::chrono::steady_clock::time_point& value) const
+    {
+        FTK_P();
+        const auto& c = p.clockRead;
+        if (!c.valid)
+        {
+            return std::nullopt;
+        }
+        const double t = c.t + c.dir *
+            std::chrono::duration<double>(value - c.frameTime).count() * c.ratio;
+        const OTIO_NS::RationalTime frames =
+            OTIO_NS::RationalTime(std::abs(t), 1.0).rescaled_to(c.timelineSpeed).floor();
+        OTIO_NS::RationalTime out = t < 0.0 ? c.start - frames : c.start + frames;
+        const auto& range = p.inOutRange->get();
+        if (Loop::Loop == p.loop->get())
+        {
+            out = tl::loop(out, range);
+        }
+        else
+        {
+            out = std::clamp(out, range.start_time(), range.end_time_inclusive());
+        }
+        return out;
+    }
+
+    std::vector<VideoFrame> Player::getVideoAt(const OTIO_NS::RationalTime& value) const
+    {
+        FTK_P();
+        std::unique_lock<std::mutex> lock(p.mutex.mutex);
+        const auto i = p.mutex.videoNear.find(value);
+        return i != p.mutex.videoNear.end() ? i->second : std::vector<VideoFrame>();
+    }
+
     const PlayerCacheOptions& Player::getCacheOptions() const
     {
         return _p->cacheOptions->get();
@@ -1235,6 +1269,7 @@ namespace tl
 
         // Calculate the current time: of the refresh the frame will be
         // shown at, when the application knows it, and otherwise of now.
+        p.clockRead.valid = false;
         if (Playback::Stop == playback)
         {
             // Not kept while stopped: a start minutes later would begin
@@ -1395,6 +1430,16 @@ namespace tl
             if (Playback::Reverse == playback && (!p.audioIsClock() || p.audioClock.steered))
             {
                 t = -t;
+            }
+            if (!p.playEveryFrame->get())
+            {
+                p.clockRead.valid = true;
+                p.clockRead.frameTime = frameTime;
+                p.clockRead.start = start;
+                p.clockRead.t = t;
+                p.clockRead.dir = Playback::Reverse == playback ? -1.0 : 1.0;
+                p.clockRead.ratio = p.speed->get() * p.speedMult->get() / timelineSpeed;
+                p.clockRead.timelineSpeed = timelineSpeed;
             }
             // Whole frames from the start, counted toward it when the time
             // is negative, in reverse: the frame played from is shown first
@@ -1571,7 +1616,7 @@ namespace tl
                         }
                     };
                 add(current);
-                for (int k = 1; k <= 2; ++k)
+                for (int k = 1; k <= 4; ++k)
                 {
                     add(current + OTIO_NS::RationalTime(k, rate));
                     add(current - OTIO_NS::RationalTime(k, rate));

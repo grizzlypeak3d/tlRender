@@ -10,6 +10,9 @@
 
 #include <ftk/Core/ObservableList.h>
 
+#include <chrono>
+#include <optional>
+
 namespace tl
 {
     class System;
@@ -392,6 +395,16 @@ namespace tl
 
         //! Observe the current video frame.
         TL_TIMELINE_API std::shared_ptr<ftk::IObservableList<VideoFrame> > observeCurrentVideo() const;
+
+        //! The time to show at a refresh of another display than the one
+        //! the current time is for (ftk::Window::getFrameTime()): the
+        //! clock of the last tick read at that time. Nothing while stopped.
+        TL_TIMELINE_API std::optional<OTIO_NS::RationalTime> getTimeAt(
+            const std::chrono::steady_clock::time_point&) const;
+
+        //! The video for a time next to the current time, when it is
+        //! cached; nothing otherwise.
+        TL_TIMELINE_API std::vector<VideoFrame> getVideoAt(const OTIO_NS::RationalTime&) const;
 
         ///@}
 

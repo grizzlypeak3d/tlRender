@@ -431,6 +431,7 @@ namespace tl
             std::optional<ftk::V2I> _toSourcePixel(const ftk::V2I&) const;
             ftk::V2I _fromSourcePixel(const ftk::V2I&) const;
             void _fpsUpdate();
+            void _videoFrameUpdate(const std::vector<VideoFrame>&);
             void _sampleUpdate();
             void _scopeRead();
 
