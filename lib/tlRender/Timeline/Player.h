@@ -402,6 +402,20 @@ namespace tl
         TL_TIMELINE_API std::optional<OTIO_NS::RationalTime> getTimeAt(
             const std::chrono::steady_clock::time_point&) const;
 
+        //! The same, kept to one side of a frame's edge. A display's
+        //! refreshes can fall at the edges of the frames for as long as
+        //! its phase against the clock's display holds (25 frames a
+        //! second on a 60 Hz display beside a 50 Hz one: every twelfth
+        //! refresh, for minutes), and the times they are reckoned at
+        //! waver by more than the distance: the frame chosen went back
+        //! and forth between two. The bias, in seconds and zero to begin
+        //! with, is the caller's to keep for its display: the time asked
+        //! for is moved by it, and it is changed when a refresh comes
+        //! close to an edge.
+        TL_TIMELINE_API std::optional<OTIO_NS::RationalTime> getTimeAt(
+            const std::chrono::steady_clock::time_point&,
+            double& bias) const;
+
         //! The video for a time next to the current time, when it is
         //! cached; nothing otherwise.
         TL_TIMELINE_API std::vector<VideoFrame> getVideoAt(const OTIO_NS::RationalTime&) const;
@@ -496,6 +510,11 @@ namespace tl
 
     private:
         void _setSpeedMult(double);
+
+        std::optional<OTIO_NS::RationalTime> _getTimeAt(
+            const std::chrono::steady_clock::time_point&,
+            double* edge,
+            double* period = nullptr) const;
 
         void _tick();
         void _thread();

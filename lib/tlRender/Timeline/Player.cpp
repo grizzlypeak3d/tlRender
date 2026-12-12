@@ -1086,6 +1086,43 @@ namespace tl
     std::optional<OTIO_NS::RationalTime> Player::getTimeAt(
         const std::chrono::steady_clock::time_point& value) const
     {
+        return _getTimeAt(value, nullptr);
+    }
+
+    std::optional<OTIO_NS::RationalTime> Player::getTimeAt(
+        const std::chrono::steady_clock::time_point& value,
+        double& bias) const
+    {
+        const auto seconds = [](double value)
+            {
+                return std::chrono::duration_cast<std::chrono::steady_clock::duration>(
+                    std::chrono::duration<double>(value));
+            };
+        double edge = 0.0;
+        double period = 0.0;
+        auto out = _getTimeAt(value + seconds(bias), &edge, &period);
+        if (out)
+        {
+            // A millisecond and a half, or an eighth of a frame where the
+            // frames are shorter: moved by it, a refresh that came within
+            // a quarter of it of an edge is three quarters of it away,
+            // and the others' distances from the edges are larger (three
+            // milliseconds apart for 25 frames a second on 60 Hz).
+            const double guard = std::min(0.0015, period / 8.0);
+            if (std::abs(edge) < guard / 4.0)
+            {
+                bias = bias > 0.0 ? 0.0 : guard;
+                out = _getTimeAt(value + seconds(bias), nullptr);
+            }
+        }
+        return out;
+    }
+
+    std::optional<OTIO_NS::RationalTime> Player::_getTimeAt(
+        const std::chrono::steady_clock::time_point& value,
+        double* edge,
+        double* period) const
+    {
         FTK_P();
         const auto& c = p.clockRead;
         if (!c.valid)
@@ -1094,6 +1131,21 @@ namespace tl
         }
         const double t = c.t + c.dir *
             std::chrono::duration<double>(value - c.frameTime).count() * c.ratio;
+        if (edge)
+        {
+            // How far the time is from the nearest edge between two
+            // frames, in seconds as the display counts them.
+            const double f = std::abs(t) * c.timelineSpeed;
+            const double frac = f - std::floor(f);
+            const double perSecond = c.ratio * c.timelineSpeed;
+            *edge = perSecond > 0.0 ?
+                (frac < 0.5 ? frac : frac - 1.0) / perSecond :
+                1.0;
+            if (period)
+            {
+                *period = perSecond > 0.0 ? 1.0 / perSecond : 0.0;
+            }
+        }
         const OTIO_NS::RationalTime frames =
             OTIO_NS::RationalTime(std::abs(t), 1.0).rescaled_to(c.timelineSpeed).floor();
         OTIO_NS::RationalTime out = t < 0.0 ? c.start - frames : c.start + frames;

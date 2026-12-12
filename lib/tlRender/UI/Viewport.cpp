@@ -27,6 +27,7 @@
 #include <ftk/Core/LogSystem.h>
 #include <ftk/Core/RenderUtil.h>
 
+#include <cstdlib>
 #include <algorithm>
 #include <cmath>
 
@@ -110,6 +111,8 @@ namespace tl
             std::vector<VideoFrame> playerVideoFrame;
             //! Whether they are the window's own; see _isOwnFrame().
             bool ownFrame = false;
+            //! See Player::getTimeAt().
+            double ownFrameBias = 0.0;
             std::optional<VideoFrame> heldFrame;
             // The size of the image last shown, for keeping the next one
             // where it was.
@@ -1102,7 +1105,16 @@ namespace tl
                 {
                     if (const auto& frameTime = window->getFrameTime())
                     {
-                        if (const auto time = p.player->getTimeAt(*frameTime))
+                        // TLRENDER_FRAME_BIAS=0: the frame asked for
+                        // plainly, for comparing.
+                        static const bool biased = []
+                            {
+                                const char* env = std::getenv("TLRENDER_FRAME_BIAS");
+                                return !env || std::string(env) != "0";
+                            }();
+                        if (const auto time = biased ?
+                            p.player->getTimeAt(*frameTime, p.ownFrameBias) :
+                            p.player->getTimeAt(*frameTime))
                         {
                             ownFrame = true;
                             const auto video = p.player->getVideoAt(*time);
@@ -1125,6 +1137,10 @@ namespace tl
                 }
             }
             p.ownFrame = ownFrame;
+            if (!ownFrame)
+            {
+                p.ownFrameBias = 0.0;
+            }
             // Here as well as when a frame arrives: while playback is stalled
             // none do, and the rate would stay at the last one measured.
             _fpsUpdate();

@@ -91,6 +91,7 @@ namespace tl
             _sameTick();
             _paced();
             _pacedSecondDisplay();
+            _pacedSecondDisplayEdge();
             _pausedFrame();
             _pacedSwitch();
         }
@@ -1456,6 +1457,133 @@ namespace tl
                     FTK_CHECK(0 == bad);
                 }
             }
+        }
+
+        void PlayerTest::_pacedSecondDisplayEdge()
+        {
+            // A second display's refreshes that fall at the edges of the
+            // frames: 25 frames a second on a 60 Hz display beside the
+            // clock's at 50 Hz, where twelve refreshes show five frames
+            // and one refresh in twelve can sit at an edge for as long as
+            // the displays' phase holds. The refresh times are reckoned,
+            // so they waver, here by a third of a millisecond either way.
+            // Asked for plainly the frame at such a refresh goes back and
+            // forth between two; kept to one side of the edge
+            // (getTimeAt() with a bias) every twelve refreshes show five
+            // frames, but for the once the bias is taken up. Through the
+            // phases a refresh can have against the frames, a third of a
+            // millisecond apart.
+            const double rate = 25.0;
+            const double clockPeriod = 1.0 / 50.0;
+            const double period = 1.0 / 60.0;
+            const int cycle = 12;
+            const double cycleFrames = 5.0;
+            const double duration = 250.0;
+            const auto seconds = [](double value)
+            {
+                return std::chrono::duration_cast<std::chrono::steady_clock::duration>(
+                    std::chrono::duration<double>(value));
+            };
+            size_t plainWorst = 0;
+            size_t steadyWorst = 0;
+            for (int step = 0; step < 12; ++step)
+            {
+                auto otioGap = new OTIO_NS::Gap(OTIO_NS::TimeRange(
+                    OTIO_NS::RationalTime(0.0, rate),
+                    OTIO_NS::RationalTime(duration, rate)));
+                auto otioTrack = new OTIO_NS::Track;
+                otioTrack->append_child(otioGap);
+                OTIO_NS::SerializableObject::Retainer<OTIO_NS::Timeline> otioTimeline(
+                    new OTIO_NS::Timeline);
+                otioTimeline->tracks()->append_child(otioTrack);
+                auto player = Player::create(_context, Timeline::create(_context, otioTimeline));
+                player->setLoop(Loop::Loop);
+                const OTIO_NS::RationalTime start = player->getTimeRange().start_time();
+
+                const double phase = period * 0.37 + step * (1.0 / 300.0) / 12.0;
+                _context->setFrameTime(std::nullopt);
+                tickPaced(_context);
+                player->setPlayback(Playback::Forward);
+                const auto base = std::chrono::steady_clock::now();
+                const auto clockRefresh = [&](int k)
+                {
+                    return base + seconds(k * clockPeriod);
+                };
+                // The waver: the same for both ways of asking.
+                uint32_t random = 12345u + step;
+                const auto refresh = [&](int j)
+                {
+                    random = random * 1664525u + 1013904223u;
+                    const double waver = ((random >> 8) / 16777216.0 - 0.5) * 0.00066;
+                    return base + seconds(phase + j * period + waver);
+                };
+
+                std::vector<double> plain;
+                std::vector<double> steady;
+                double bias = 0.0;
+                int k = 0;
+                int j = 0;
+                while (k < 50 * 8)
+                {
+                    if (k * clockPeriod <= phase + j * period)
+                    {
+                        _context->setFrameTime(clockRefresh(k + 1), clockPeriod);
+                        tickPaced(_context);
+                        ++k;
+                    }
+                    else
+                    {
+                        _context->setFrameTime(clockRefresh(k), clockPeriod);
+                        tickPaced(_context);
+                        const auto t = refresh(j + 1);
+                        const auto a = player->getTimeAt(t);
+                        const auto b = player->getTimeAt(t, bias);
+                        FTK_CHECK(a.has_value());
+                        FTK_CHECK(b.has_value());
+                        if (a.has_value() && b.has_value())
+                        {
+                            plain.push_back((*a - start).rescaled_to(rate).value());
+                            steady.push_back((*b - start).rescaled_to(rate).value());
+                        }
+                        ++j;
+                    }
+                }
+                player->setPlayback(Playback::Stop);
+                _context->setFrameTime(std::nullopt);
+                tickPaced(_context);
+
+                // Five frames on, twelve refreshes on, once the clock has
+                // settled.
+                const auto count = [&](const std::vector<double>& frames)
+                {
+                    size_t out = 0;
+                    for (size_t i = 2 * cycle; i + cycle < frames.size(); ++i)
+                    {
+                        if (std::abs(frames[i + cycle] - frames[i] - cycleFrames) > 1e-6)
+                        {
+                            ++out;
+                        }
+                    }
+                    return out;
+                };
+                const size_t plainCount = count(plain);
+                const size_t steadyCount = count(steady);
+                plainWorst = std::max(plainWorst, plainCount);
+                steadyWorst = std::max(steadyWorst, steadyCount);
+                _print(ftk::Format("Second display at a frame's edge, phase {0}: "
+                    "{1} refreshes, off the cycle {2} plainly, {3} kept to a side; bias {4} ms").
+                    arg(step).
+                    arg(steady.size()).
+                    arg(plainCount).
+                    arg(steadyCount).
+                    arg(bias * 1000.0, 2));
+                // The bias taken up moves one refresh's frame, which two
+                // spans of twelve refreshes end at.
+                FTK_CHECK(steadyCount <= 2);
+            }
+            // The plain way does go back and forth at one of the phases,
+            // or this is not testing what it says.
+            FTK_CHECK(plainWorst > 10);
         }
 
         void PlayerTest::_pausedFrame()
