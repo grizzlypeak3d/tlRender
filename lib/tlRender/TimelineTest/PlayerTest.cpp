@@ -90,6 +90,7 @@ namespace tl
             _jumps();
             _sameTick();
             _paced();
+            _pacedSecondDisplay();
             _pausedFrame();
             _pacedSwitch();
         }
@@ -1259,6 +1260,200 @@ namespace tl
                         ++held;
                     }
                     FTK_CHECK(static_cast<double>(held) >= std::floor(1.0 / perRefresh));
+                }
+            }
+        }
+
+        void PlayerTest::_pacedSecondDisplay()
+        {
+            // A window on another display than the one the clock follows
+            // shows, at each of its own refreshes, the frame the clock
+            // gives for that refresh (Player::getTimeAt()), so its frames
+            // keep an even cadence as well: over any stretch of its
+            // refreshes the frames advanced are within one of the rate's
+            // share of them. The application goes round after each refresh
+            // of either display, with the context's frame time the clock's
+            // display's next refresh, and asks for the other window's frame
+            // after its own. Across loops and after a seek, forward and in
+            // reverse, the displays at 60 and 50 Hz either way round and a
+            // little apart (60 and 59.94).
+            struct Case
+            {
+                double rate;
+                double clockRefresh;
+                double refresh;
+                Playback playback = Playback::Forward;
+            };
+            const std::vector<Case> cases =
+            {
+                { 60.0, 50.0, 60.0 },
+                { 30.0, 50.0, 60.0 },
+                { 25.0, 50.0, 60.0 },
+                { 24.0, 50.0, 60.0 },
+                { 50.0, 60.0, 50.0 },
+                { 30.0, 60.0, 50.0 },
+                { 25.0, 60.0, 50.0 },
+                { 24.0, 60.0, 50.0 },
+                { 24.0, 60.0, 60000.0 / 1001.0 },
+                { 24.0, 50.0, 60.0, Playback::Reverse },
+                { 25.0, 60.0, 50.0, Playback::Reverse }
+            };
+            for (const auto& c : cases)
+            {
+                const double duration = 48.0;
+                auto otioGap = new OTIO_NS::Gap(OTIO_NS::TimeRange(
+                    OTIO_NS::RationalTime(0.0, c.rate),
+                    OTIO_NS::RationalTime(duration, c.rate)));
+                auto otioTrack = new OTIO_NS::Track;
+                otioTrack->append_child(otioGap);
+                OTIO_NS::SerializableObject::Retainer<OTIO_NS::Timeline> otioTimeline(
+                    new OTIO_NS::Timeline);
+                otioTimeline->tracks()->append_child(otioTrack);
+                auto player = Player::create(_context, Timeline::create(_context, otioTimeline));
+                player->setLoop(Loop::Loop);
+                const OTIO_NS::RationalTime start = player->getTimeRange().start_time();
+
+                // Nothing to ask while stopped.
+                FTK_CHECK(!player->getTimeAt(std::chrono::steady_clock::now()).has_value());
+
+                // The two displays' refreshes, the second's a part of a
+                // refresh after the clock's.
+                const double clockPeriod = 1.0 / c.clockRefresh;
+                const double period = 1.0 / c.refresh;
+                const double phase = period * 0.37;
+                auto base = std::chrono::steady_clock::now();
+                const auto seconds = [](double value)
+                {
+                    return std::chrono::duration_cast<std::chrono::steady_clock::duration>(
+                        std::chrono::duration<double>(value));
+                };
+                const auto clockRefresh = [&](int k)
+                {
+                    return base + seconds(k * clockPeriod);
+                };
+                const auto refresh = [&](int j)
+                {
+                    return base + seconds(phase + j * period);
+                };
+
+                const double dir = Playback::Reverse == c.playback ? -1.0 : 1.0;
+                std::vector<std::vector<std::pair<int, double> > > stretches;
+                double loops = 0.0;
+                double prev = 0.0;
+                const auto stretch = [&](double first)
+                {
+                    stretches.push_back({});
+                    prev = first;
+                    loops = 0.0;
+                };
+
+                // Round after each refresh of either display, in the order
+                // they come, for a number of the clock's refreshes.
+                int k = 0;
+                int j = 0;
+                const auto run = [&](int count)
+                {
+                    const int end = k + count;
+                    while (k < end)
+                    {
+                        const bool clock = k * clockPeriod <= phase + j * period;
+                        if (clock)
+                        {
+                            // After the clock's display's refresh: the
+                            // frame made now is for its next.
+                            _context->setFrameTime(clockRefresh(k + 1), clockPeriod);
+                            tickPaced(_context);
+                            const auto time = player->getTimeAt(clockRefresh(k + 1));
+                            FTK_CHECK(time.has_value());
+                            if (time.has_value())
+                            {
+                                FTK_CHECK(*time == player->getCurrentTime());
+                            }
+                            ++k;
+                        }
+                        else
+                        {
+                            // After the second display's: the clock's
+                            // frame time is as it was, and the window's
+                            // frame is for its own next refresh.
+                            _context->setFrameTime(clockRefresh(k), clockPeriod);
+                            tickPaced(_context);
+                            const auto time = player->getTimeAt(refresh(j + 1));
+                            FTK_CHECK(time.has_value());
+                            if (time.has_value())
+                            {
+                                const double f = (*time - start).rescaled_to(c.rate).value();
+                                if ((f - prev) * dir < -duration / 2.0)
+                                {
+                                    loops += dir * duration;
+                                }
+                                prev = f;
+                                stretches.back().push_back({ j + 1, f + loops });
+                            }
+                            ++j;
+                        }
+                    }
+                };
+
+                _context->setFrameTime(std::nullopt);
+                tickPaced(_context);
+                player->setPlayback(c.playback);
+                base = std::chrono::steady_clock::now();
+                stretch(0.0);
+                run(static_cast<int>(c.clockRefresh) * 3);
+                player->seek(start + OTIO_NS::RationalTime(10.0, c.rate));
+                stretch(10.0);
+                run(static_cast<int>(c.clockRefresh) * 2);
+                player->setPlayback(Playback::Stop);
+                _context->setFrameTime(std::nullopt);
+                tickPaced(_context);
+                FTK_CHECK(!player->getTimeAt(std::chrono::steady_clock::now()).has_value());
+
+                const double perRefresh = c.rate / c.refresh;
+                for (size_t s = 0; s < stretches.size(); ++s)
+                {
+                    // The first refreshes after a start or a seek are the
+                    // clock settling to the refresh the current time is
+                    // shown at, the same for both displays.
+                    auto frames = stretches[s];
+                    if (frames.size() > 4)
+                    {
+                        frames.erase(frames.begin(), frames.begin() + 4);
+                    }
+                    size_t bad = 0;
+                    double worst = 0.0;
+                    for (size_t a = 0; a < frames.size(); ++a)
+                    {
+                        for (size_t b = a + 1; b < frames.size(); ++b)
+                        {
+                            const double d =
+                                (frames[b].second - frames[a].second) -
+                                (frames[b].first - frames[a].first) * perRefresh * dir;
+                            worst = std::max(worst, std::abs(d));
+                            if (std::abs(d) >= 1.0 - 1e-9)
+                            {
+                                ++bad;
+                            }
+                        }
+                    }
+                    std::stringstream ss;
+                    for (size_t i = 0; i < std::min(frames.size(), static_cast<size_t>(16)); ++i)
+                    {
+                        ss << frames[i].second << " ";
+                    }
+                    _print(ftk::Format("Second display {0} fps on {1} Hz, the clock's {2} Hz, {3}, {4}: "
+                        "{5} refreshes, worst {6} frames, {7} pairs off; frames: {8}").
+                        arg(c.rate, 3).
+                        arg(c.refresh, 3).
+                        arg(c.clockRefresh, 3).
+                        arg(c.playback).
+                        arg(std::vector<std::string>{ "from the start", "after a seek" }[s]).
+                        arg(frames.size()).
+                        arg(worst, 2).
+                        arg(bad).
+                        arg(ss.str()));
+                    FTK_CHECK(!frames.empty());
+                    FTK_CHECK(0 == bad);
                 }
             }
         }

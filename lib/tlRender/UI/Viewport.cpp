@@ -29,8 +29,6 @@
 
 #include <algorithm>
 #include <cmath>
-#include <cstdio>
-#include <cstdlib>
 
 namespace tl
 {
@@ -110,6 +108,8 @@ namespace tl
             std::vector<VideoFrame> videoFrame;
             //! The player's frames, before a held frame takes B's place.
             std::vector<VideoFrame> playerVideoFrame;
+            //! Whether they are the window's own; see _isOwnFrame().
+            bool ownFrame = false;
             std::optional<VideoFrame> heldFrame;
             // The size of the image last shown, for keeping the next one
             // where it was.
@@ -537,12 +537,9 @@ namespace tl
                     {
                         // A window choosing its own frame takes it in
                         // tickEvent(), for its own display's refresh.
-                        if (auto window = std::dynamic_pointer_cast<ftk::Window>(getWindow()))
+                        if (_isOwnFrame())
                         {
-                            if (window->getFrameTime())
-                            {
-                                return;
-                            }
+                            return;
                         }
                         _videoFrameUpdate(value);
                     });
@@ -1091,9 +1088,14 @@ namespace tl
         {
             IWidget::tickEvent(parentsVisible, parentsEnabled, event);
             FTK_P();
-            // Each window choosing its own frame: one on a display at
-            // another rate than the paced one's shows the frame for its own
-            // next refresh (ftk::Window::getFrameTime()).
+            // Each window choosing its own frame: one on another display
+            // than the playback clock's shows the frame for its own
+            // display's next refresh (ftk::Window::getFrameTime()), from
+            // the frames the player keeps near the current time; one it
+            // does not have leaves the last on screen. When that ends, a
+            // stop, the picture goes back to the player's current frame,
+            // which can be the one beside it.
+            bool ownFrame = false;
             if (p.player)
             {
                 if (auto window = std::dynamic_pointer_cast<ftk::Window>(getWindow()))
@@ -1102,22 +1104,27 @@ namespace tl
                     {
                         if (const auto time = p.player->getTimeAt(*frameTime))
                         {
+                            ownFrame = true;
                             const auto video = p.player->getVideoAt(*time);
                             if (!video.empty() && video != p.playerVideoFrame)
                             {
                                 _videoFrameUpdate(video);
-                            }
-                            static const bool logMiss = std::getenv("TL_LOG_FRAME_AT") != nullptr;
-                            if (logMiss && video.empty())
-                            {
-                                fprintf(stderr, "frame at: missed %s (current %s)\n",
-                                    time->to_timecode().c_str(),
-                                    p.player->getCurrentTime().to_timecode().c_str());
+                                _ownFrameEvent(video, true);
                             }
                         }
                     }
                 }
+                if (!ownFrame && p.ownFrame)
+                {
+                    const auto& video = p.player->getCurrentVideo();
+                    if (video != p.playerVideoFrame)
+                    {
+                        _videoFrameUpdate(video);
+                    }
+                    _ownFrameEvent(video, false);
+                }
             }
+            p.ownFrame = ownFrame;
             // Here as well as when a frame arrives: while playback is stalled
             // none do, and the rate would stay at the last one measured.
             _fpsUpdate();
@@ -1134,6 +1141,14 @@ namespace tl
                 _scopeRead();
             }
         }
+
+        bool Viewport::_isOwnFrame() const
+        {
+            return _p->ownFrame;
+        }
+
+        void Viewport::_ownFrameEvent(const std::vector<VideoFrame>&, bool)
+        {}
 
         void Viewport::_videoFrameUpdate(const std::vector<VideoFrame>& value)
         {

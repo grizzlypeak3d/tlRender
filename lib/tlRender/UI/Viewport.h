@@ -415,6 +415,19 @@ namespace tl
             TL_UI_API bool _isMouseInside() const;
             TL_UI_API const ftk::V2I& _getMousePressPos() const;
 
+            //! Whether the viewport shows its window's own frame, the one
+            //! for the next refresh of the window's display
+            //! (ftk::Window::getFrameTime()), in place of the player's
+            //! current one: while playing, in a window on another display
+            //! than the one the playback clock follows.
+            TL_UI_API bool _isOwnFrame() const;
+
+            //! Called when the picture is changed to a frame of the
+            //! window's own, and with false when it goes back to the
+            //! player's current one. For what a subclass shows of the
+            //! frame beside the picture: its time.
+            TL_UI_API virtual void _ownFrameEvent(const std::vector<VideoFrame>&, bool own);
+
         private:
             ftk::Size2I _getRenderSize() const;
             ftk::V2I _getViewportCenter() const;
