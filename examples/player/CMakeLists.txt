@@ -1,4 +1,9 @@
-add_executable(player player.cpp)
+set(SOURCE player.cpp)
+if(EMSCRIPTEN)
+    # The player's side of the page's controls.
+    list(APPEND SOURCE WebUI.h WebUI.cpp)
+endif()
+add_executable(player ${SOURCE})
 target_link_libraries(player tlUI)
 set_target_properties(player PROPERTIES FOLDER examples)
 
@@ -33,16 +38,19 @@ if(EMSCRIPTEN)
         # which is otherwise the default.
         "-sINCOMING_MODULE_JS_API=ENVIRONMENT,arguments,canvas,dynamicLibraries,elementPointerLock,instantiateWasm,locateFile,monitorRunDependencies,noExitRuntime,noInitialRun,onAbort,onExit,onRuntimeInitialized,postRun,preInit,preRun,print,printErr,setStatus,statusMessage,stderr,stdin,stdout,thisProgram,wasm,websocket,wasmMemory"
         "--profiling-funcs")
-    # The page and the decode worker; mp4box.js is the demuxer the
-    # worker loads, and the coi service worker supplies the isolation
-    # headers on hosts that cannot send them.
+    # The page's controls and the decode worker; mp4box.js is the
+    # demuxer the worker loads, and the coi service worker supplies the
+    # isolation headers on hosts that cannot send them.
     add_custom_command(TARGET player POST_BUILD
         COMMAND ${CMAKE_COMMAND} -E copy_if_different
             ${PROJECT_SOURCE_DIR}/lib/tlRender/IO/WebCodecsWorker.js
+            ${PROJECT_SOURCE_DIR}/etc/Web/ui.css
+            ${PROJECT_SOURCE_DIR}/etc/Web/ui.js
             ${PROJECT_SOURCE_DIR}/etc/Web/mp4box.all.min.js
             ${PROJECT_SOURCE_DIR}/etc/Web/coi-serviceworker.js
             ${PROJECT_SOURCE_DIR}/etc/Web/test.mp4
             ${PROJECT_SOURCE_DIR}/etc/Web/test.otio
             ${PROJECT_SOURCE_DIR}/etc/Web/StEM2_Web.otio
+            ${PROJECT_SOURCE_DIR}/etc/Web/Picchu_Web.otio
             $<TARGET_FILE_DIR:player>)
 endif()

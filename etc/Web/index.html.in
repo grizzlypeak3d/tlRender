@@ -33,8 +33,10 @@ canvas { display: block; width: 100%; height: 100%; -webkit-user-drag: none; }
     white-space: pre-wrap;
     user-select: text;
     -webkit-user-select: text;
+    z-index: 10;
 }
 </style>
+<link rel="stylesheet" href="ui.css?v=@tl_WEB_ID@">
 </head>
 <body>
 <canvas id="canvas" oncontextmenu="event.preventDefault()"></canvas>
@@ -44,13 +46,17 @@ canvas { display: block; width: 100%; height: 100%; -webkit-user-drag: none; }
      response with the headers added; the first visit reloads once
      for the worker to take over. -->
 <script src="coi-serviceworker.js"></script>
+<!-- The page's controls, over the picture; a "classic" query leaves
+     them out, and the application shows its own. -->
+<script src="ui.js?v=@tl_WEB_ID@"></script>
 <script>
 /* The page's own queries, which are not passed to the application:
    "mem" and "grow" for the wasm memory (see tlMakeMemory), "pool" for
    the number of thread workers, "wait=0" to start without waiting for
-   them, and "reload=0" to stay put when the graphics context is lost,
-   for reading what happened. */
-var tlPageQueries = ['mem', 'grow', 'pool', 'wait', 'reload'];
+   them, "reload=0" to stay put when the graphics context is lost, for
+   reading what happened, and "classic" for the application's own
+   controls in place of the page's. */
+var tlPageQueries = ['mem', 'grow', 'pool', 'wait', 'reload', 'classic'];
 var tlParams = new URLSearchParams(location.search);
 /* Read by the runtime as its thread pool size (PTHREAD_POOL_SIZE). */
 globalThis.__tlPoolSize = parseInt(tlParams.get('pool')) || 32;
@@ -160,9 +166,13 @@ function tlMakeMemory() {
     return undefined;
 }
 /* The query string is the command line: "?url=clip.mp4" becomes
-   "-url clip.mp4". The page's own queries are left out. */
+   "-url clip.mp4". The page's own queries are left out. With the
+   page's controls and no file named, their first sample is opened. */
 var tlArguments = (function() {
     var out = [];
+    if (globalThis.tlUI && !tlParams.has('url')) {
+        out.push('-url', globalThis.tlUI.defaultUrl);
+    }
     new URLSearchParams(location.search).forEach(function(value, key) {
         if (tlPageQueries.indexOf(key) >= 0) {
             return;
