@@ -237,10 +237,13 @@ struct WebUI::Private
     struct WaveRead
     {
         int second = 0;
+        //! Short windows of the second, so many; or, none, all of the
+        //! second, told as so many columns.
         int windows = 0;
+        int columns = 0;
         tl::AudioRequest request;
     };
-    std::deque<std::pair<int, int> > waveQueue;
+    std::deque<WaveRead> waveQueue;
     std::list<WaveRead> waveReads;
     std::shared_ptr<ftk::Timer> thumbnailTimer;
     std::shared_ptr<ftk::Timer> statsTimer;
@@ -514,8 +517,8 @@ void WebUI::Private::thumbnailsTick()
 
 namespace
 {
-    //! How many peaks a window of the waveform is told as; the page's
-    //! WAVE_SLICES.
+    //! How many columns a window of the waveform is told as; the
+    //! page's WAVE_SLICES.
     const size_t waveSlices = 4;
 }
 
@@ -571,32 +574,49 @@ void WebUI::Private::waveTick()
                     mix[j] += data[j];
                 }
             }
-            // A window is a thirtieth of a second read at the start of
-            // its part of the second (see the reader), and is told as
-            // several peaks, a slice of it each: the page draws a
-            // column a pixel wide from each, which a single peak, drawn
-            // as wide as the windows are apart, was too coarse for.
-            std::vector<float> peaks(i->windows * waveSlices, 0.F);
+            // The lowest and the highest of each column. A window is a
+            // thirtieth of a second read at the start of its part of
+            // the second (see the reader), and is told as several
+            // columns, a slice of it each: one, drawn as wide as the
+            // windows are apart, was too coarse. All of the second is
+            // told as the columns asked for.
+            const size_t columns = i->windows > 0 ?
+                i->windows * waveSlices :
+                i->columns;
+            std::vector<float> peaks(columns * 2, 0.F);
             if (channels > 0)
             {
                 const size_t samples = mix.size() / channels;
-                const size_t part = std::max(
-                    samples / i->windows, static_cast<size_t>(1));
+                const size_t part = i->windows > 0 ?
+                    std::max(samples / i->windows, static_cast<size_t>(1)) :
+                    samples;
                 const size_t window = std::max(
                     std::min(part, rate / 30), static_cast<size_t>(1));
                 for (size_t j = 0; j < samples; ++j)
                 {
-                    const size_t w = std::min(
-                        j / part, static_cast<size_t>(i->windows - 1));
-                    // What a clip that covers part of the second put
-                    // elsewhere in it is folded in.
-                    const size_t slice =
-                        ((j - w * part) * waveSlices / window) % waveSlices;
-                    float& peak = peaks[w * waveSlices + slice];
+                    size_t column = 0;
+                    if (i->windows > 0)
+                    {
+                        const size_t w = std::min(
+                            j / part, static_cast<size_t>(i->windows - 1));
+                        // What a clip that covers part of the second
+                        // put elsewhere in it is folded in.
+                        column = w * waveSlices +
+                            ((j - w * part) * waveSlices / window) %
+                                waveSlices;
+                    }
+                    else
+                    {
+                        column = std::min(
+                            j * columns / samples, columns - 1);
+                    }
+                    float& low = peaks[column * 2];
+                    float& high = peaks[column * 2 + 1];
                     for (size_t c = 0; c < channels; ++c)
                     {
-                        peak = std::max(
-                            peak, std::fabs(mix[j * channels + c]));
+                        const float v = mix[j * channels + c];
+                        low = std::min(low, v);
+                        high = std::max(high, v);
                     }
                 }
             }
@@ -605,11 +625,13 @@ void WebUI::Private::waveTick()
                     tlUI.waveform(
                         $0,
                         new Float32Array(
-                            HEAPF32.subarray($1 >> 2, ($1 >> 2) + $2)));
+                            HEAPF32.subarray($1 >> 2, ($1 >> 2) + $2)),
+                        0 !== $3);
                 },
                 i->second,
                 peaks.data(),
-                static_cast<int>(peaks.size()));
+                static_cast<int>(peaks.size()),
+                i->windows > 0 ? 0 : 1);
             i = waveReads.erase(i);
         }
         else
@@ -624,12 +646,13 @@ void WebUI::Private::waveTick()
         player->getPlayback() != tl::Playback::Stop ? 1 : 3;
     while (waveReads.size() < readsMax && !waveQueue.empty())
     {
-        WaveRead read;
-        read.second = waveQueue.front().first;
-        read.windows = waveQueue.front().second;
+        WaveRead read = std::move(waveQueue.front());
         waveQueue.pop_front();
         tl::IOOptions options;
-        options["WebCodecs/AudioWindows"] = std::to_string(read.windows);
+        if (read.windows > 0)
+        {
+            options["WebCodecs/AudioWindows"] = std::to_string(read.windows);
+        }
         // The timeline's seconds are counted from zero, not from its
         // start, and the page's from its start: the second that holds
         // the start is the page's first, and the page allows for the
@@ -643,14 +666,21 @@ void WebUI::Private::waveTick()
 
 extern "C"
 {
-    //! Ask for the loudness of a second of the timeline's sound, at so
-    //! many points along it; it arrives at the page's waveform().
-    EMSCRIPTEN_KEEPALIVE void tlWaveform(int second, int windows)
+    //! Ask for the shape of a second of the timeline's sound: sampled,
+    //! at so many short windows along it, or, with no windows, all of
+    //! it, as so many columns. It arrives at the page's waveform().
+    EMSCRIPTEN_KEEPALIVE void tlWaveform(int second, int windows, int columns)
     {
         auto p = WebUIAccess::get();
-        if (p && p->wave && second >= 0 && windows >= 1 && windows <= 32)
+        if (p && p->wave && second >= 0 &&
+            ((windows >= 1 && windows <= 32) ||
+                (0 == windows && columns >= 1 && columns <= 4096)))
         {
-            p->waveQueue.push_back(std::make_pair(second, windows));
+            decltype(p->waveQueue)::value_type read;
+            read.second = second;
+            read.windows = windows;
+            read.columns = columns;
+            p->waveQueue.push_back(std::move(read));
         }
     }
 

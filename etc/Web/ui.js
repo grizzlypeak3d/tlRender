@@ -490,7 +490,7 @@ function stripLayout()
     var thumbH = Math.max(16, Math.round(blockH * dpr));
     var out = {
         dpr: dpr, width: width, height: height, blockH: blockH, thumbH: thumbH,
-        waveH: waveH, waveStep: 1, waveWindows: 1,
+        waveH: waveH, waveStep: 1, waveWindows: 1, waveFull: false, waveColumns: 0,
         blocks: [], tiles: [], base: null, baseDirty: true
     };
     waveLayout(out);
@@ -542,17 +542,22 @@ function stripLayout()
 }
 
 //
-// The sound, a row under the blocks: how loud it is along the
-// timeline, the clip playing's in the controls' color. The sound is
-// on a server, and reading all of it would be downloading most of the
-// file, so it is sampled: a short window every few pixels, asked of
-// the application a second at a time and kept. Zoomed in, the windows
-// are closer together.
+// The sound, a row under the blocks: its shape along the timeline,
+// the lowest and the highest of each column, the clip playing's in the
+// controls' color. The sound is on a server, and reading all of it
+// would be downloading most of the file, so zoomed out it is sampled:
+// a short window every few pixels, asked of the application a second
+// at a time and kept. Zoomed in far enough that there are only some
+// seconds in view, those are read whole, a column a pixel.
 //
 
-var wave = { peaks: {} };
+// Each second's columns, as [lowest, highest] pairs, and whether they
+// are all of the second or samples of it.
+var wave = { seconds: {} };
 // Solid, since the columns overlap.
 var WAVE_COLOR = '#8b8b90';
+// How many pixels a second from which the seconds are read whole.
+var WAVE_FULL = 48;
 
 // The seconds asked for are whole seconds of the timeline's clock,
 // which its start need not be on: how far before the start the first
@@ -568,11 +573,19 @@ function waveLayout(s)
     {
         return;
     }
-    // A window every three pixels or so: so many a second, or a second
-    // in so many.
     var pps = s.width / stripVisible();
-    if (pps >= 6)
+    s.waveFull = pps >= WAVE_FULL;
+    s.waveColumns = 0;
+    if (s.waveFull)
     {
+        // A column a pixel of the screen, or two.
+        s.waveColumns = Math.min(
+            2048, Math.pow(2, Math.ceil(Math.log(pps * s.dpr) / Math.LN2)));
+    }
+    else if (pps >= 6)
+    {
+        // A window every three pixels or so: so many a second, or a
+        // second in so many.
         s.waveWindows = Math.min(
             8, Math.pow(2, Math.floor(Math.log(pps / 3) / Math.LN2)));
     }
@@ -590,10 +603,18 @@ function waveLayout(s)
         state.viewStart + stripVisible() - offset);
     for (var second = first; second < last; second += s.waveStep)
     {
-        var have = wave.peaks[second];
-        if (!have || have.length < s.waveWindows * WAVE_SLICES)
+        var have = wave.seconds[second];
+        if (s.waveFull)
         {
-            call('tlWaveform', second, s.waveWindows);
+            if (!have || !have.full || have.columns < s.waveColumns)
+            {
+                call('tlWaveform', second, 0, s.waveColumns);
+            }
+        }
+        else if (!have ||
+            (!have.full && have.columns < s.waveWindows * WAVE_SLICES))
+        {
+            call('tlWaveform', second, s.waveWindows, 0);
         }
     }
 }
@@ -601,7 +622,6 @@ function waveLayout(s)
 function drawWave(c, s)
 {
     var y = RAIL + s.blockH + WAVE_GAP;
-    var mid = y + s.waveH / 2;
     c.fillStyle = 'rgba(255, 255, 255, .08)';
     c.fillRect(0, y, s.width, s.waveH);
     var clip = state.current >= 0 && state.clips.length > 1 ?
@@ -609,44 +629,53 @@ function drawWave(c, s)
     var offset = waveOffset();
     var first = Math.floor((state.viewStart - offset) / s.waveStep) * s.waveStep;
     var last = state.viewStart + stripVisible() - offset;
+    // In the screen's own pixels, a column each.
+    var dpr = s.dpr;
+    var mid = (y + s.waveH / 2) * dpr;
+    var half = (s.waveH / 2 - 1) * dpr;
+    var widthPx = Math.round(s.width * dpr);
+    c.save();
+    c.setTransform(1, 0, 0, 1, 0, 0);
     for (var second = first; second < last; second += s.waveStep)
     {
-        var peaks = wave.peaks[second];
-        if (!peaks)
+        var have = wave.seconds[second];
+        if (!have)
         {
             continue;
         }
-        // A column a slice, each about a pixel wide; they overlap
-        // where they are narrower than one, and the taller shows.
-        // Zoomed out, one window stands for the seconds to the next
-        // one read.
-        var count = s.waveStep > 1 ? WAVE_SLICES : peaks.length;
-        var span = s.waveStep / count;
-        for (var i = 0; i < count; ++i)
+        // Zoomed out, the first window read of a second stands for
+        // the seconds to the next one read.
+        var data = have.data;
+        var columns = s.waveStep > 1 && !have.full ?
+            Math.min(WAVE_SLICES, have.columns) : have.columns;
+        var t = second + offset;
+        var x0 = stripX(t) * dpr;
+        var x1 = stripX(t + s.waveStep) * dpr;
+        var p0 = Math.max(0, Math.floor(x0));
+        var p1 = Math.min(widthPx, Math.ceil(x1));
+        for (var p = p0; p < p1; ++p)
         {
-            var value = peaks[i];
-            if (s.waveStep > 1)
+            // The columns under this pixel.
+            var c0 = Math.max(0, Math.min(
+                columns - 1, Math.floor((p - x0) / (x1 - x0) * columns)));
+            var c1 = Math.max(c0 + 1, Math.min(
+                columns, Math.floor((p + 1 - x0) / (x1 - x0) * columns)));
+            var low = 0;
+            var high = 0;
+            for (var k = c0; k < c1; ++k)
             {
-                for (var j = i + WAVE_SLICES; j < peaks.length; j += WAVE_SLICES)
-                {
-                    value = Math.max(value, peaks[j]);
-                }
+                low = Math.min(low, data[k * 2]);
+                high = Math.max(high, data[k * 2 + 1]);
             }
-            // In decibels, down to -48: a quiet scene still shows.
-            var level = value > 0 ?
-                Math.max(0, Math.min(1, 1 + Math.log(value) / Math.LN10 * 20 / 48)) : 0;
-            var half = Math.max(.5, level * (s.waveH / 2 - 1));
-            var t = second + offset + i * span;
-            var x0 = stripX(t);
-            var x1 = stripX(t + span);
-            c.fillStyle = clip && t + span / 2 >= clip.start &&
-                t + span / 2 < clip.start + clip.duration ?
-                ACCENT : WAVE_COLOR;
-            c.fillRect(
-                Math.floor(x0), mid - half,
-                Math.max(1, Math.ceil(x1) - Math.floor(x0)), half * 2);
+            var top = mid - Math.min(high, 1) * half;
+            var bottom = mid - Math.max(low, -1) * half;
+            var at = state.viewStart + p / dpr / s.width * stripVisible();
+            c.fillStyle = clip && at >= clip.start &&
+                at < clip.start + clip.duration ? ACCENT : WAVE_COLOR;
+            c.fillRect(p, top, 1, Math.max(1, bottom - top));
         }
     }
+    c.restore();
 }
 
 function drawStripBase(s)
@@ -1729,12 +1758,17 @@ globalThis.tlUI = {
         drawInfo();
     },
 
-    // How loud a second of the sound is, at so many points along it.
-    waveform: function(second, peaks) {
-        var have = wave.peaks[second];
-        if (!have || peaks.length >= have.length)
+    // The shape of a second of the sound: the lowest and the highest
+    // of each column along it, and whether they are of all of it or of
+    // samples of it. All of it is kept over samples, and more columns
+    // over fewer.
+    waveform: function(second, data, full) {
+        var have = wave.seconds[second];
+        var columns = data.length / 2;
+        if (!have || (full && !have.full) ||
+            (full === have.full && columns >= have.columns))
         {
-            wave.peaks[second] = peaks;
+            wave.seconds[second] = { data: data, columns: columns, full: full };
             if (strip)
             {
                 strip.baseDirty = true;
