@@ -5,6 +5,8 @@
 
 #include <tlRender/IO/RequestQueuePrivate.h>
 
+#include <tlRender/Core/AudioResample.h>
+
 #include <ftk/Core/Format.h>
 #include <ftk/Core/LogSystem.h>
 #include <ftk/Core/OS.h>
@@ -18,6 +20,7 @@
 #include <atomic>
 #include <chrono>
 #include <cerrno>
+#include <cmath>
 #include <cstddef>
 #include <cstdlib>
 #include <cstring>
@@ -726,10 +729,12 @@ namespace tl
             IOInfo info;
             //! What the file holds. The timeline mixes its clips as one
             //! layout, the first clip's, and says so with the channel
-            //! count option; a file with another count is converted to
-            //! it here.
+            //! count and sample rate options; a file that differs is
+            //! converted to it here, by the resampler the FFmpeg reader
+            //! converts with.
             AudioInfo native;
             size_t channelCount = 0;
+            size_t sampleRate = 0;
             //! See VideoRead::Private::infoValid; media without an
             //! audio track sets it too, since empty is the answer.
             std::atomic<bool> infoValid{ false };
@@ -779,12 +784,17 @@ namespace tl
             IRead::_init(path, {}, options, logSystem);
             FTK_P();
 
-            // The option's name is the FFmpeg reader's, which the
+            // The options' names are the FFmpeg reader's, which the
             // timeline sets for every reader.
             if (auto i = options.find("FFmpeg/AudioChannelCount");
                 i != options.end())
             {
                 p.channelCount = std::max(0, std::atoi(i->second.c_str()));
+            }
+            if (auto i = options.find("FFmpeg/AudioSampleRate");
+                i != options.end())
+            {
+                p.sampleRate = std::max(0, std::atoi(i->second.c_str()));
             }
 
             p.control = new Control;
@@ -832,12 +842,21 @@ namespace tl
                             {
                                 p.info.audio.channelCount = p.channelCount;
                             }
+                            if (p.sampleRate > 0)
+                            {
+                                p.info.audio.sampleRate = p.sampleRate;
+                            }
+                            // In the rate the reader answers in.
+                            const double scale =
+                                p.info.audio.sampleRate /
+                                static_cast<double>(p.native.sampleRate);
                             p.info.audioTime = OTIO_NS::TimeRange(
                                 OTIO_NS::RationalTime(
-                                    p.control->start, p.control->width),
+                                    std::floor(p.control->start * scale),
+                                    p.info.audio.sampleRate),
                                 OTIO_NS::RationalTime(
-                                    p.control->frameCount,
-                                    p.control->width));
+                                    std::round(p.control->frameCount * scale),
+                                    p.info.audio.sampleRate));
                         }
                         p.infoValid = true;
 
@@ -975,7 +994,28 @@ namespace tl
                             0.0,
                             audioRequest->timeRange.duration().
                                 rescaled_to(rate).value());
-                        if (!p.scratch || p.scratch->getSampleCount() < count)
+                        // What is read, in the file's own rate: the
+                        // same samples, or, for another rate, the ones
+                        // that cover the request with a few either
+                        // side for the resampler's filter to run in on.
+                        const bool resampled =
+                            p.native.sampleRate != p.info.audio.sampleRate;
+                        const double scale =
+                            p.native.sampleRate / rate;
+                        const size_t lead = resampled ? 64 : 0;
+                        const double outStart =
+                            audioRequest->timeRange.start_time().
+                                rescaled_to(rate).value() -
+                            p.info.audioTime->start_time().value();
+                        const double start = resampled ?
+                            std::floor(outStart * scale) - lead :
+                            outStart;
+                        const size_t nativeCount = resampled ?
+                            static_cast<size_t>(std::ceil(count * scale)) +
+                                lead * 2 :
+                            count;
+                        if (!p.scratch ||
+                            p.scratch->getSampleCount() < nativeCount)
                         {
                             if (p.scratch)
                             {
@@ -984,12 +1024,8 @@ namespace tl
                                     registryMutex);
                                 parkedForever.push_back(p.scratch);
                             }
-                            p.scratch = Audio::create(p.native, count);
+                            p.scratch = Audio::create(p.native, nativeCount);
                         }
-                        const double start =
-                            audioRequest->timeRange.start_time().
-                                rescaled_to(rate).value() -
-                            p.info.audioTime->start_time().value();
                         const size_t frameBytes = p.native.getByteCount();
                         const int gen = p.cancelGen;
                         // Ask the worker for so many samples from an
@@ -1021,37 +1057,39 @@ namespace tl
                             return delivered && p.control->deliveredTs >= 0.0;
                         };
                         bool delivered = false;
-                        if (audioRequest->windows > 0 && count > 0)
+                        if (audioRequest->windows > 0 && nativeCount > 0)
                         {
                             // A thirtieth of a second at most, every so
                             // often; silence between.
                             const size_t windows = std::min(
-                                static_cast<size_t>(audioRequest->windows), count);
+                                static_cast<size_t>(audioRequest->windows),
+                                nativeCount);
                             const size_t samples = std::max(
                                 static_cast<size_t>(1),
                                 std::min(
-                                    count / windows,
-                                    static_cast<size_t>(rate / 30.0)));
+                                    nativeCount / windows,
+                                    static_cast<size_t>(
+                                        p.native.sampleRate / 30.0)));
                             memset(
-                                p.scratch->getData(), 0, count * frameBytes);
+                                p.scratch->getData(),
+                                0,
+                                nativeCount * frameBytes);
                             for (size_t i = 0;
                                 i < windows && gen == p.cancelGen;
                                 ++i)
                             {
                                 delivered |= read(
-                                    i * count / windows, samples, 1);
+                                    i * nativeCount / windows, samples, 1);
                             }
                         }
                         else
                         {
-                            delivered = read(0, count, 0);
+                            delivered = read(0, nativeCount, 0);
                         }
                         if (delivered)
                         {
                             auto audio = Audio::create(p.info.audio, count);
-                            const size_t in = p.native.channelCount;
-                            const size_t out = p.info.audio.channelCount;
-                            if (in == out)
+                            if (p.native == p.info.audio)
                             {
                                 memcpy(
                                     audio->getData(),
@@ -1060,39 +1098,36 @@ namespace tl
                             }
                             else
                             {
-                                // One channel goes to all of them and all
-                                // of them are averaged into one; otherwise
-                                // the channels both have are copied and
-                                // the rest are silent.
-                                const float* src = reinterpret_cast<const float*>(
-                                    p.scratch->getData());
-                                float* dst = reinterpret_cast<float*>(
-                                    audio->getData());
-                                for (size_t i = 0; i < count; ++i, src += in, dst += out)
+                                // A resampler a request: the requests
+                                // are not one after another, and what
+                                // one left in the filter is not the
+                                // next one's.
+                                memset(
+                                    audio->getData(), 0, audio->getByteCount());
+                                auto resample = AudioResample::create(
+                                    p.native, p.info.audio);
+                                const size_t most =
+                                    resample->getOutputSampleCountMax(
+                                        nativeCount);
+                                const size_t outBytes =
+                                    p.info.audio.getByteCount();
+                                std::vector<uint8_t> converted(
+                                    most * outBytes);
+                                const size_t have = resample->process(
+                                    p.scratch->getData(),
+                                    nativeCount,
+                                    converted.data(),
+                                    most);
+                                // Past what the run-in became.
+                                const size_t skip = static_cast<size_t>(
+                                    std::round(lead / scale));
+                                if (have > skip)
                                 {
-                                    if (1 == in)
-                                    {
-                                        for (size_t c = 0; c < out; ++c)
-                                        {
-                                            dst[c] = src[0];
-                                        }
-                                    }
-                                    else if (1 == out)
-                                    {
-                                        float sum = 0.F;
-                                        for (size_t c = 0; c < in; ++c)
-                                        {
-                                            sum += src[c];
-                                        }
-                                        dst[0] = sum / in;
-                                    }
-                                    else
-                                    {
-                                        for (size_t c = 0; c < out; ++c)
-                                        {
-                                            dst[c] = c < in ? src[c] : 0.F;
-                                        }
-                                    }
+                                    memcpy(
+                                        audio->getData(),
+                                        converted.data() + skip * outBytes,
+                                        std::min(count, have - skip) *
+                                            outBytes);
                                 }
                             }
                             data.audio = audio;
