@@ -1232,6 +1232,50 @@ function clicked(element, callback)
     });
 }
 
+// A button that acts as it is pressed and, held, again and again:
+// after a pause, then at the frame rate, as the desktop's frame
+// buttons do. Pressed by the keyboard, it acts once.
+function repeated(element, callback)
+{
+    var timer = 0;
+    var pressed = false;
+    function release()
+    {
+        clearTimeout(timer);
+        clearInterval(timer);
+        timer = 0;
+    }
+    element.addEventListener('pointerdown', function(event) {
+        if (event.button > 0)
+        {
+            return;
+        }
+        release();
+        pressed = true;
+        callback();
+        timer = setTimeout(function() {
+            callback();
+            var rate = Math.max(1, state.info ? state.info.rate : 24);
+            timer = setInterval(callback, 1000 / rate);
+        }, 400);
+    });
+    ['pointerup', 'pointerleave', 'pointercancel'].forEach(function(type) {
+        element.addEventListener(type, release);
+    });
+    element.addEventListener('click', function(event) {
+        // The press acted already; this is for a press without one.
+        if (!pressed)
+        {
+            callback();
+        }
+        pressed = false;
+        if (event.detail > 0)
+        {
+            element.blur();
+        }
+    });
+}
+
 function play()
 {
     call('tlPlayback', state.playback ? 0 : 1);
@@ -1311,8 +1355,8 @@ clicked(el.start, function() { gotoEnd(false); });
 clicked(el.end, function() { gotoEnd(true); });
 clicked(el.prevClip, function() { gotoClip(-1); });
 clicked(el.nextClip, function() { gotoClip(1); });
-clicked(el.prevFrame, function() { call('tlStep', -1); });
-clicked(el.nextFrame, function() { call('tlStep', 1); });
+repeated(el.prevFrame, function() { call('tlStep', -1); });
+repeated(el.nextFrame, function() { call('tlStep', 1); });
 clicked(el.clips, function() { setWall(el.wall.hidden); });
 clicked(el.loop, function() { setLoopClip(!state.loopClip); });
 clicked(el.zoomOut, function() { stripZoom(-1); });
@@ -1320,7 +1364,14 @@ clicked(el.zoomIn, function() { stripZoom(1); });
 clicked(el.mute, function() { call('tlSetMute', state.mute ? 0 : 1); });
 clicked(el.fit, function() { call('tlFrameView'); });
 clicked(el.full, fullScreen);
+// How much of the slider's trough is filled, which the styles draw.
+function volumeFill()
+{
+    el.volume.style.setProperty('--tl-fill', el.volume.value + '%');
+}
+volumeFill();
 el.volume.addEventListener('input', function() {
+    volumeFill();
     call('tlSetVolume', el.volume.value / 100);
     if (state.mute)
     {
@@ -1647,6 +1698,7 @@ globalThis.tlUI = {
     volume: function(value) {
         state.volume = value;
         el.volume.value = Math.round(value * 100);
+        volumeFill();
     },
 
     mute: function(value) {
