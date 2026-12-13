@@ -49,9 +49,9 @@ jobs:
       run: |
         sh tlRender/etc/Web/build.sh tlRender
 
-    # The player and what the page loads beside it: the demuxer and the
-    # isolation service worker with their licenses, the test movie and
-    # the sample timelines.
+    # The player and what the page loads beside it: its controls, the
+    # demuxer and the isolation service worker with their licenses, the
+    # test movie, and the sample timelines with theirs.
     - name: Collect site
       run: |
         mkdir -p site/player
@@ -59,6 +59,8 @@ jobs:
            build/examples/player/player.js \
            build/examples/player/player.wasm \
            build/examples/player/WebCodecsWorker.js \
+           tlRender/etc/Web/ui.css \
+           tlRender/etc/Web/ui.js \
            build/examples/player/mp4box.all.min.js \
            build/examples/player/coi-serviceworker.js \
            tlRender/etc/Web/LICENSE_mp4box.txt \
@@ -66,6 +68,8 @@ jobs:
            tlRender/etc/Web/test.mp4 \
            tlRender/etc/Web/test.otio \
            tlRender/etc/Web/StEM2_Web.otio \
+           tlRender/etc/Web/Picchu_Web.otio \
+           tlRender/etc/Web/LICENSE_ASWF_Digital_Assets.txt \
            site/player/
         cp tlRender/etc/Web/site.html site/index.html
         touch site/.nojekyll

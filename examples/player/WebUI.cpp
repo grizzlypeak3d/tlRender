@@ -1,0 +1,557 @@
+// SPDX-License-Identifier: BSD-3-Clause
+// Copyright Contributors to the tlRender project.
+
+#include "WebUI.h"
+
+#include <tlRender/UI/ThumbnailSystem.h>
+
+#include <tlRender/Timeline/Timeline.h>
+
+#include <tlRender/Core/Audio.h>
+
+#include <ftk/Core/Context.h>
+#include <ftk/Core/Image.h>
+#include <ftk/Core/Path.h>
+#include <ftk/Core/Timer.h>
+
+#include <opentimelineio/clip.h>
+#include <opentimelineio/externalReference.h>
+#include <opentimelineio/stack.h>
+#include <opentimelineio/stackAlgorithm.h>
+#include <opentimelineio/timeline.h>
+#include <opentimelineio/track.h>
+
+#include <nlohmann/json.hpp>
+
+#include <emscripten.h>
+
+#include <algorithm>
+#include <cmath>
+#include <map>
+#include <vector>
+
+namespace
+{
+    //! A clip as the timeline is seen: the video tracks flattened as
+    //! OTIO's flatten_stack() flattens them, the highest track's clip
+    //! winning wherever tracks overlap. A clip that a higher track's
+    //! cuts into is seen more than once, and says so after the first.
+    struct Clip
+    {
+        std::string name;
+        double start = 0.0;
+        double duration = 0.0;
+        bool continued = false;
+    };
+
+    const char* clipIndexKey = "tlWebUI.clip";
+
+    //! A clip or a nested stack: what plays on a track, gaps aside.
+    bool isShown(const OTIO_NS::Composable* value)
+    {
+        return dynamic_cast<const OTIO_NS::Clip*>(value) ||
+            dynamic_cast<const OTIO_NS::Stack*>(value);
+    }
+
+    std::string getName(const OTIO_NS::Item* item)
+    {
+        std::string out = item->name();
+        if (out.empty())
+        {
+            if (auto clip = dynamic_cast<const OTIO_NS::Clip*>(item))
+            {
+                if (auto ref = dynamic_cast<OTIO_NS::ExternalReference*>(
+                    clip->media_reference()))
+                {
+                    out = ftk::Path(ref->target_url()).getFileName();
+                }
+            }
+        }
+        return out;
+    }
+
+    std::vector<Clip> listClips(const std::shared_ptr<tl::Timeline>& timeline)
+    {
+        std::vector<Clip> out;
+        const auto& otioTimeline = timeline->getOTIOTimeline();
+        if (!otioTimeline)
+            return out;
+
+        // A copy of each enabled video track with its clips tagged, so
+        // that a piece of the flattened track says which clip it is of.
+        std::vector<std::string> names;
+        std::vector<OTIO_NS::SerializableObject::Retainer<OTIO_NS::Track> > copies;
+        std::vector<OTIO_NS::Track*> tracks;
+        for (const auto& track : otioTimeline->video_tracks())
+        {
+            if (!track->enabled())
+                continue;
+            OTIO_NS::SerializableObject::Retainer<OTIO_NS::Track> copy(
+                dynamic_cast<OTIO_NS::Track*>(track->clone()));
+            if (!copy)
+                continue;
+            for (const auto& child : copy->children())
+            {
+                auto item = dynamic_cast<OTIO_NS::Item*>(child.value);
+                if (item && isShown(item))
+                {
+                    item->metadata()[clipIndexKey] =
+                        static_cast<int64_t>(names.size());
+                    names.push_back(getName(item));
+                }
+            }
+            copies.push_back(copy);
+            tracks.push_back(copy);
+        }
+        if (tracks.empty())
+            return out;
+
+        OTIO_NS::ErrorStatus error;
+        OTIO_NS::SerializableObject::Retainer<OTIO_NS::Track> flat(
+            OTIO_NS::flatten_stack(tracks, &error));
+        if (!flat || OTIO_NS::is_error(error))
+            return out;
+        std::vector<int64_t> indexes;
+        for (const auto& child : flat->children())
+        {
+            auto item = dynamic_cast<OTIO_NS::Item*>(child.value);
+            if (!item || !isShown(item))
+                continue;
+            const auto i = item->metadata().find(clipIndexKey);
+            if (i == item->metadata().end() || !i->second.has_value())
+                continue;
+            int64_t index = -1;
+            try
+            {
+                index = std::any_cast<int64_t>(i->second);
+            }
+            catch (const std::bad_any_cast&)
+            {
+                continue;
+            }
+            if (index < 0 || index >= static_cast<int64_t>(names.size()))
+                continue;
+            const auto range = item->trimmed_range_in_parent();
+            if (!range.has_value() || range->duration().value() <= 0.0)
+                continue;
+            const double start = range->start_time().rescaled_to(1.0).value();
+            const double duration = range->duration().rescaled_to(1.0).value();
+            // Pieces of one clip that touch are one.
+            if (!out.empty() &&
+                indexes.back() == index &&
+                std::abs(out.back().start + out.back().duration - start) < 1e-6)
+            {
+                out.back().duration += duration;
+                continue;
+            }
+            Clip clip;
+            clip.name = names[index];
+            clip.start = start;
+            clip.duration = duration;
+            clip.continued =
+                std::find(indexes.begin(), indexes.end(), index) !=
+                indexes.end();
+            out.push_back(clip);
+            indexes.push_back(index);
+        }
+        return out;
+    }
+
+    //! The pixels as the page's canvas takes them: eight bit RGBA, the
+    //! top row first.
+    std::vector<uint8_t> toRGBA(const std::shared_ptr<ftk::Image>& image)
+    {
+        std::vector<uint8_t> out;
+        const auto& info = image->getInfo();
+        int channels = 0;
+        switch (info.type)
+        {
+        case ftk::ImageType::L_U8: channels = 1; break;
+        case ftk::ImageType::RGB_U8: channels = 3; break;
+        case ftk::ImageType::RGBA_U8: channels = 4; break;
+        default: break;
+        }
+        const uint8_t* data = image->getData();
+        if (!channels || !data)
+            return out;
+        const int w = info.size.w;
+        const int h = info.size.h;
+        const int alignment = std::max(1, info.layout.alignment);
+        const size_t rowBytes =
+            (static_cast<size_t>(w) * channels + alignment - 1) /
+            alignment * alignment;
+        out.resize(static_cast<size_t>(w) * h * 4);
+        for (int y = 0; y < h; ++y)
+        {
+            const uint8_t* in =
+                data + rowBytes * (info.layout.mirror.y ? y : (h - 1 - y));
+            uint8_t* o = out.data() + static_cast<size_t>(y) * w * 4;
+            for (int x = 0; x < w; ++x, o += 4)
+            {
+                const int i = (info.layout.mirror.x ? (w - 1 - x) : x) * channels;
+                o[0] = in[i];
+                o[1] = in[channels > 1 ? i + 1 : i];
+                o[2] = in[channels > 1 ? i + 2 : i];
+                o[3] = 4 == channels ? in[i + 3] : 255;
+            }
+        }
+        return out;
+    }
+
+    std::weak_ptr<WebUI> instance;
+}
+
+bool hasWebUI()
+{
+    return EM_ASM_INT({ return globalThis.tlUI ? 1 : 0; });
+}
+
+struct WebUI::Private
+{
+    std::weak_ptr<ftk::Context> context;
+    std::shared_ptr<tl::ui::Viewport> viewport;
+    std::shared_ptr<tl::ui::ThumbnailSystem> thumbnailSystem;
+    std::shared_ptr<tl::Player> player;
+    std::vector<Clip> clips;
+    double rate = 24.0;
+
+    std::map<int, tl::ui::ThumbnailRequest> thumbnails;
+    std::shared_ptr<ftk::Timer> thumbnailTimer;
+    std::shared_ptr<ftk::Timer> statsTimer;
+
+    std::shared_ptr<ftk::Observer<OTIO_NS::RationalTime> > timeObserver;
+    std::shared_ptr<ftk::Observer<tl::Playback> > playbackObserver;
+    std::shared_ptr<ftk::Observer<float> > volumeObserver;
+    std::shared_ptr<ftk::Observer<bool> > muteObserver;
+    std::shared_ptr<ftk::Observer<tl::Loop> > loopObserver;
+    std::shared_ptr<ftk::Observer<tl::PlayerCacheInfo> > cacheObserver;
+
+    //! Seconds from the start of the timeline, as a time on it, on a
+    //! frame.
+    OTIO_NS::RationalTime toTime(double seconds) const
+    {
+        const auto& range = player->getTimeRange();
+        const double frames = std::round(seconds * rate);
+        const double max = std::max(0.0, range.duration().value() - 1.0);
+        return range.start_time() + OTIO_NS::RationalTime(
+            std::clamp(frames, 0.0, max), rate);
+    }
+
+    double toSeconds(const OTIO_NS::RationalTime& value) const
+    {
+        return (value - player->getTimeRange().start_time()).
+            rescaled_to(1.0).value();
+    }
+
+    void thumbnailsTick();
+};
+
+struct WebUIAccess
+{
+    static WebUI::Private* get()
+    {
+        auto ui = instance.lock();
+        return ui && ui->_p->player ? ui->_p.get() : nullptr;
+    }
+};
+
+WebUI::~WebUI()
+{}
+
+std::shared_ptr<WebUI> WebUI::create(
+    const std::shared_ptr<ftk::Context>& context,
+    const std::shared_ptr<tl::ui::Viewport>& viewport)
+{
+    auto out = std::shared_ptr<WebUI>(new WebUI);
+    out->_p.reset(new Private);
+    out->_p->context = context;
+    out->_p->viewport = viewport;
+    out->_p->thumbnailSystem = context->getSystem<tl::ui::ThumbnailSystem>();
+    instance = out;
+    return out;
+}
+
+void WebUI::setPlayer(const std::shared_ptr<tl::Player>& player)
+{
+    auto& p = *_p;
+    p.player = player;
+    const auto& range = player->getTimeRange();
+    p.rate = range.duration().rate();
+    p.clips = listClips(player->getTimeline());
+
+    nlohmann::json json;
+    std::string name;
+    if (const auto& otioTimeline = player->getTimeline()->getOTIOTimeline())
+    {
+        name = otioTimeline->name();
+    }
+    const std::string fileName = player->getPath().getFileName();
+    json["name"] = !name.empty() ? name : fileName;
+    json["file"] = fileName;
+    json["start"] = range.start_time().rescaled_to(1.0).value();
+    json["duration"] = range.duration().rescaled_to(1.0).value();
+    json["rate"] = p.rate;
+    const auto& ioInfo = player->getIOInfo();
+    if (!ioInfo.video.empty())
+    {
+        const auto& video = ioInfo.video.front();
+        json["width"] = video.size.w;
+        json["height"] = video.size.h;
+        json["aspect"] = video.getAspect();
+    }
+    if (ioInfo.audio.isValid())
+    {
+        json["audio"] = tl::getLabel(ioInfo.audio, true);
+    }
+    json["clips"] = nlohmann::json::array();
+    for (const auto& clip : p.clips)
+    {
+        nlohmann::json j;
+        j["name"] = clip.name;
+        j["start"] = clip.start;
+        j["duration"] = clip.duration;
+        j["continued"] = clip.continued;
+        json["clips"].push_back(j);
+    }
+    // A name can be any bytes; the page gets valid text either way.
+    const std::string text = json.dump(
+        -1, ' ', false, nlohmann::json::error_handler_t::replace);
+    EM_ASM({ tlUI.opened(JSON.parse(UTF8ToString($0))); }, text.c_str());
+
+    auto* pp = _p.get();
+    p.timeObserver = ftk::Observer<OTIO_NS::RationalTime>::create(
+        player->observeCurrentTime(),
+        [pp](const OTIO_NS::RationalTime& value)
+        {
+            EM_ASM({ tlUI.time($0); }, pp->toSeconds(value));
+        });
+    p.playbackObserver = ftk::Observer<tl::Playback>::create(
+        player->observePlayback(),
+        [](tl::Playback value)
+        {
+            EM_ASM({ tlUI.playback($0); }, static_cast<int>(value));
+        });
+    p.volumeObserver = ftk::Observer<float>::create(
+        player->observeVolume(),
+        [](float value)
+        {
+            EM_ASM({ tlUI.volume($0); }, value);
+        });
+    p.muteObserver = ftk::Observer<bool>::create(
+        player->observeMute(),
+        [](bool value)
+        {
+            EM_ASM({ tlUI.mute($0); }, value ? 1 : 0);
+        });
+    p.loopObserver = ftk::Observer<tl::Loop>::create(
+        player->observeLoop(),
+        [](tl::Loop value)
+        {
+            EM_ASM({ tlUI.loop($0); }, static_cast<int>(value));
+        });
+    p.cacheObserver = ftk::Observer<tl::PlayerCacheInfo>::create(
+        player->observeCacheInfo(),
+        [pp](const tl::PlayerCacheInfo& value)
+        {
+            // Pairs of seconds, the start and the end of each range.
+            std::vector<double> ranges;
+            for (const auto& range : value.video)
+            {
+                ranges.push_back(pp->toSeconds(range.start_time()));
+                ranges.push_back(
+                    pp->toSeconds(range.end_time_exclusive()));
+            }
+            EM_ASM(
+                {
+                    tlUI.cache(Array.from(
+                        HEAPF64.subarray($0 >> 3, ($0 >> 3) + $1)));
+                },
+                ranges.data(),
+                static_cast<int>(ranges.size()));
+        });
+
+    if (auto context = p.context.lock())
+    {
+        p.thumbnailTimer = ftk::Timer::create(context);
+        p.thumbnailTimer->setRepeating(true);
+        p.thumbnailTimer->start(
+            std::chrono::milliseconds(50),
+            [pp] { pp->thumbnailsTick(); });
+
+        p.statsTimer = ftk::Timer::create(context);
+        p.statsTimer->setRepeating(true);
+        p.statsTimer->start(
+            std::chrono::milliseconds(500),
+            [pp]
+            {
+                EM_ASM(
+                    { tlUI.stats($0, $1); },
+                    pp->player->getActualSpeed(),
+                    static_cast<double>(pp->player->getDroppedFrames()));
+            });
+    }
+}
+
+void WebUI::setError(const std::string& value)
+{
+    EM_ASM({ tlUI.failed(UTF8ToString($0)); }, value.c_str());
+}
+
+void WebUI::Private::thumbnailsTick()
+{
+    auto i = thumbnails.begin();
+    while (i != thumbnails.end())
+    {
+        if (i->second.future.valid() &&
+            i->second.future.wait_for(std::chrono::seconds(0)) ==
+            std::future_status::ready)
+        {
+            if (auto image = i->second.future.get())
+            {
+                const auto pixels = toRGBA(image);
+                if (!pixels.empty())
+                {
+                    // Copied out of the wasm memory, which is shared:
+                    // a canvas does not take shared pixels.
+                    EM_ASM(
+                        {
+                            tlUI.thumbnail(
+                                $0,
+                                new Uint8ClampedArray(
+                                    HEAPU8.subarray($1, $1 + $2 * $3 * 4)),
+                                $2,
+                                $3);
+                        },
+                        i->first,
+                        pixels.data(),
+                        image->getWidth(),
+                        image->getHeight());
+                }
+            }
+            i = thumbnails.erase(i);
+        }
+        else
+        {
+            ++i;
+        }
+    }
+}
+
+extern "C"
+{
+    //! 0 stops, 1 plays, 2 plays in reverse, -1 toggles.
+    EMSCRIPTEN_KEEPALIVE void tlPlayback(int value)
+    {
+        if (auto p = WebUIAccess::get())
+        {
+            if (value < 0)
+            {
+                p->player->togglePlayback();
+            }
+            else if (value < static_cast<int>(tl::Playback::Count))
+            {
+                p->player->setPlayback(static_cast<tl::Playback>(value));
+            }
+        }
+    }
+
+    EMSCRIPTEN_KEEPALIVE void tlSeek(double seconds)
+    {
+        if (auto p = WebUIAccess::get())
+        {
+            p->player->seek(p->toTime(seconds));
+        }
+    }
+
+    //! Step by frames, which stops playback.
+    EMSCRIPTEN_KEEPALIVE void tlStep(int frames)
+    {
+        if (auto p = WebUIAccess::get())
+        {
+            for (int i = 0; i < std::abs(frames); ++i)
+            {
+                if (frames > 0)
+                {
+                    p->player->frameNext();
+                }
+                else
+                {
+                    p->player->framePrev();
+                }
+            }
+        }
+    }
+
+    EMSCRIPTEN_KEEPALIVE void tlSetVolume(double value)
+    {
+        if (auto p = WebUIAccess::get())
+        {
+            p->player->setVolume(std::clamp(value, 0.0, 1.0));
+        }
+    }
+
+    EMSCRIPTEN_KEEPALIVE void tlSetMute(int value)
+    {
+        if (auto p = WebUIAccess::get())
+        {
+            p->player->setMute(value);
+        }
+    }
+
+    //! 0 loops, 1 plays once, 2 plays back and forth.
+    EMSCRIPTEN_KEEPALIVE void tlSetLoop(int value)
+    {
+        if (auto p = WebUIAccess::get())
+        {
+            if (value >= 0 && value < static_cast<int>(tl::Loop::Count))
+            {
+                p->player->setLoop(static_cast<tl::Loop>(value));
+            }
+        }
+    }
+
+    //! Fit the picture to the view.
+    EMSCRIPTEN_KEEPALIVE void tlFrameView()
+    {
+        if (auto p = WebUIAccess::get())
+        {
+            p->viewport->setFrameView(true);
+        }
+    }
+
+    //! Ask for a clip's picture, so many pixels high; it arrives at
+    //! the page's thumbnail().
+    EMSCRIPTEN_KEEPALIVE void tlThumbnail(int index, int height)
+    {
+        auto p = WebUIAccess::get();
+        if (p &&
+            index >= 0 &&
+            index < static_cast<int>(p->clips.size()) &&
+            height > 0 &&
+            p->thumbnails.find(index) == p->thumbnails.end())
+        {
+            // A little way in, rather than the first frame: a clip
+            // that fades up starts on black.
+            const auto& clip = p->clips[index];
+            const double seconds =
+                clip.start + std::min(1.0, clip.duration / 2.0);
+            p->thumbnails[index] = p->thumbnailSystem->getThumbnail(
+                p->player->getPath(),
+                height,
+                p->toTime(seconds));
+        }
+    }
+
+    EMSCRIPTEN_KEEPALIVE void tlThumbnailCancel(int index)
+    {
+        if (auto p = WebUIAccess::get())
+        {
+            const auto i = p->thumbnails.find(index);
+            if (i != p->thumbnails.end())
+            {
+                p->thumbnailSystem->cancelRequests({ i->second.id });
+                p->thumbnails.erase(i);
+            }
+        }
+    }
+}

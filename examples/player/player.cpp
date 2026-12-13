@@ -5,7 +5,10 @@
 // On the desktop it plays whatever the build's plugins read; on the
 // web it plays movies through the WebCodecs plugin, and the shell
 // forwards the page's query string as the command line, so
-// "?url=clip.mp4" chooses the file.
+// "?url=clip.mp4" chooses the file. There the page has controls of its
+// own, in HTML over the picture (etc/Web/ui.js, which WebUI talks to),
+// and the ones made here stay out of the window; the page's "classic"
+// query brings them back.
 
 #include <tlRender/UI/FrameToolBar.h>
 #include <tlRender/UI/Init.h>
@@ -41,6 +44,8 @@
 #include <ftk/Core/Timer.h>
 
 #if defined(__EMSCRIPTEN__)
+#include "WebUI.h"
+
 #include <emscripten.h>
 #include <emscripten/heap.h>
 #include <malloc.h>
@@ -290,7 +295,15 @@ int main(int argc, char** argv)
             return (navigator.maxTouchPoints || 0) > 1 ? 1 : 0;
         });
 #endif
-        const bool overlayUI = overlayOption->found() || mobile;
+        // The page's own controls take the place of the ones below,
+        // which are still made, so that the rest of this reads the same
+        // either way, but have no parent and so are never shown.
+        bool htmlUI = false;
+#if defined(__EMSCRIPTEN__)
+        htmlUI = hasWebUI();
+#endif // __EMSCRIPTEN__
+        const bool overlayUI =
+            (overlayOption->found() || mobile) && !htmlUI;
 
         auto window = PlayerWindow::create(context, app, "player");
         if (mobile)
@@ -307,7 +320,11 @@ int main(int argc, char** argv)
         window->setViewport(viewport);
         // The overlay gives the full box; the spacers and the cross
         // axis alignment are what center the label in it.
-        auto loadingLayout = HorizontalLayout::create(context, overlayLayout);
+        auto loadingLayout = HorizontalLayout::create(context);
+        if (!htmlUI)
+        {
+            loadingLayout->setParent(overlayLayout);
+        }
         auto spacer = Spacer::create(
             context, Orientation::Horizontal, loadingLayout);
         spacer->setHStretch(Stretch::Expanding);
@@ -320,7 +337,11 @@ int main(int argc, char** argv)
         // the controls ride the overlay, anchored to the bottom by
         // the expanding spacer, over a translucent scrim; on the
         // desktop they stack under the viewport as usual.
-        std::shared_ptr<IWidget> controlsParent = layout;
+        std::shared_ptr<IWidget> controlsParent;
+        if (!htmlUI)
+        {
+            controlsParent = layout;
+        }
         std::shared_ptr<VerticalLayout> controlsLayout;
         std::shared_ptr<HorizontalLayout> topLayout;
         std::shared_ptr<tl::ui::PlaybackLoopWidget> loopWidget;
@@ -367,7 +388,7 @@ int main(int argc, char** argv)
             }
             timelineWidget->setDisplayOptions(displayOptions);
         }
-        if (!overlayUI)
+        if (!overlayUI && !htmlUI)
         {
             Divider::create(context, Orientation::Vertical, layout);
         }
@@ -429,7 +450,7 @@ int main(int argc, char** argv)
         // The status bar costs a row a phone does not have; in the
         // overlay layout it exists but never joins a window.
         std::shared_ptr<Label> statusLabel;
-        if (!overlayUI)
+        if (!overlayUI && !htmlUI)
         {
             Divider::create(context, Orientation::Vertical, layout);
             statusLabel = Label::create(context, layout);
@@ -444,6 +465,13 @@ int main(int argc, char** argv)
         const std::string url =
             urlOption->found() ? urlOption->getValue() : "test.mp4";
         auto open = std::make_shared<Open>();
+#if defined(__EMSCRIPTEN__)
+        std::shared_ptr<WebUI> webUI;
+        if (htmlUI)
+        {
+            webUI = WebUI::create(context, viewport);
+        }
+#endif // __EMSCRIPTEN__
         tl::Options timelineOptions;
 #if defined(__EMSCRIPTEN__)
         // The frames stay on the GPU: the browser decodes them there and
@@ -512,7 +540,11 @@ int main(int argc, char** argv)
             [open, context, viewport, timelineWidget, playbackToolBar,
                 frameToolBar, timeEdit, durationLabel, loadingLabel,
                 volumeLabel, volumeButton, statusLabel, ticks, timer,
-                autoscrubOption, playOption, timeOption, mobile, loopWidget]
+                autoscrubOption, playOption, timeOption, mobile, loopWidget,
+#if defined(__EMSCRIPTEN__)
+                webUI,
+#endif // __EMSCRIPTEN__
+                htmlUI]
             {
                 (void)mobile; // Only the web build reads it.
                 if (!open->done)
@@ -554,7 +586,10 @@ int main(int argc, char** argv)
                         open->player = tl::Player::create(
                             context, open->timeline, playerOptions);
                         viewport->setPlayer(open->player);
-                        timelineWidget->setPlayer(open->player);
+                        if (!htmlUI)
+                        {
+                            timelineWidget->setPlayer(open->player);
+                        }
                         playbackToolBar->setPlayer(open->player);
                         frameToolBar->setPlayer(open->player);
                         timeEdit->setCallback(
@@ -633,6 +668,12 @@ int main(int argc, char** argv)
                                         loopWidget->setLoop(value);
                                     });
                         }
+#if defined(__EMSCRIPTEN__)
+                        if (webUI)
+                        {
+                            webUI->setPlayer(open->player);
+                        }
+#endif // __EMSCRIPTEN__
                         if (playOption->found())
                         {
                             open->player->setPlayback(
@@ -667,10 +708,17 @@ int main(int argc, char** argv)
                     }
                     else
                     {
-                        loadingLabel->setText(
+                        const std::string error =
                             !open->error.empty() ?
                             open->error :
-                            "Cannot open");
+                            "Cannot open";
+                        loadingLabel->setText(error);
+#if defined(__EMSCRIPTEN__)
+                        if (webUI)
+                        {
+                            webUI->setError(error);
+                        }
+#endif // __EMSCRIPTEN__
                     }
                 }
             });

@@ -129,19 +129,31 @@ timeline.
 ## Web Player
 
 An experimental build of the example player runs in the browser,
-playing movies with the WebCodecs API:
+playing movies and timelines with the WebCodecs API:
 
-* [Test pattern](https://grizzlypeak3d.github.io/tlRender/player/)
-* [ASC StEM2](https://grizzlypeak3d.github.io/tlRender/player/?url=https://aswf-dpel-assets.s3.amazonaws.com/asc-stem2/ASC_StEM2_178_2K_24_100nits_Rec709_Stereo.mp4)
-  from the [ASWF Digital Production Example Library](https://dpel.aswf.io)
+* [ASC StEM2](https://grizzlypeak3d.github.io/tlRender/player/), 197
+  clips
+* [AWS Picchu Edit](https://grizzlypeak3d.github.io/tlRender/player/?url=Picchu_Web.otio),
+  in 4K
+* [Test pattern](https://grizzlypeak3d.github.io/tlRender/player/?url=test.otio)
 
-The "url" query plays a movie from any host that allows cross-origin
-range reads. The page asks the browser for as much memory as it will
-give, from 2GB down; a "mem" query names the maximum in megabytes for
-a browser that refuses even the smallest, or for trying one. Decoded frames stay on the GPU: the browser imports each
-one into a WebGL texture and the viewport draws it there, with no copy
-through memory. The "copy" query takes the older path, which copies
-every frame into memory, for comparison.
+ASC StEM2 and AWS Picchu Edit are read from the
+[ASWF Digital Production Example Library](https://dpel.aswf.io).
+
+The page draws the controls over the picture, where they fade while it
+plays: the clips as cards to go between, the timeline as a strip to
+scrub along, and the transport. The samples are in the menu at the top
+left. The "classic" query shows the example's own controls, with the
+timeline widget.
+
+The "url" query plays a movie or a timeline from any host that allows
+cross-origin range reads. The page asks the browser for as much memory
+as it will give, from 2GB down; a "mem" query names the maximum in
+megabytes for a browser that refuses even the smallest, or for trying
+one. Decoded frames stay on the GPU: the browser imports each one into a
+WebGL texture and the viewport draws it there, with no copy through
+memory. The "copy" query takes the older path, which copies every frame
+into memory, for comparison.
 
 The web build is `etc/Web/build.sh`, which builds the dependencies and
 the player with Emscripten; it needs `emcc` on the path. The Web
