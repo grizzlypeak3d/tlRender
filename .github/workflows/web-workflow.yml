@@ -68,7 +68,6 @@ jobs:
            tlRender/etc/Web/test.mp4 \
            tlRender/etc/Web/test.otio \
            tlRender/etc/Web/StEM2_Web.otio \
-           tlRender/etc/Web/Picchu_Web.otio \
            tlRender/etc/Web/LICENSE_ASWF_Digital_Assets.txt \
            site/player/
         cp tlRender/etc/Web/site.html site/index.html

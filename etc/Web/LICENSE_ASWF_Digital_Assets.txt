@@ -1,22 +1,26 @@
-StEM2_Web.otio and Picchu_Web.otio are made from digital assets of the
-ASWF Digital Production Example Library (https://dpel.aswf.io), under
-the license below. Their media is not copied here: the web player reads
-it from the library.
+The web player's samples are digital assets of the ASWF Digital
+Production Example Library (https://dpel.aswf.io), under the license
+below. Their media is not copied here: the web player reads it from the
+library.
 
-StEM2_Web.otio is a timeline of the cuts of ASC StEM2
-(https://dpel.aswf.io/asc-stem2/), with every clip read from the
-library's 1920 x 1080 Rec. 709 movie.
+StEM2_Web.otio is made from ASC StEM2 (https://dpel.aswf.io/asc-stem2/):
+a timeline of its cuts, with every clip read from the library's 1920 x
+1080 Rec. 709 movie.
 
     StEM2 -- Copyright 2022 -- American Society of Cinematographers --
     All rights reserved.
 
-Picchu_Web.otio is the cuts of the video tracks of the AWS Picchu Edit
-timeline (https://dpel.aswf.io/aws-picchu-edit/), as one track, with
-every clip read from the library's rendered movie, and that movie's
-sound in place of the audio tracks.
+AWS Picchu Edit (https://dpel.aswf.io/aws-picchu-edit/) is played from
+the library's bundle, as it is.
 
     AWS Picchu Edit Copyright 2023 Amazon Web Services. All rights
     reserved.
+
+Netflix Animation Studios ALab (https://dpel.aswf.io/alab-trailer/) is
+played from the library's bundle of its trailer, as it is.
+
+    Netflix Animation Studios ALab Copyright 2025 Netflix, Inc. All
+    rights reserved.
 
 
 ASWF Digital Assets License v1.1

@@ -129,15 +129,17 @@ timeline.
 ## Web Player
 
 An experimental build of the example player runs in the browser,
-playing movies and timelines with the WebCodecs API:
+playing movies, timelines and bundles with the WebCodecs API:
 
 * [ASC StEM2](https://grizzlypeak3d.github.io/tlRender/player/), 197
   clips
-* [AWS Picchu Edit](https://grizzlypeak3d.github.io/tlRender/player/?url=Picchu_Web.otio),
-  in 4K
+* [AWS Picchu Edit](https://grizzlypeak3d.github.io/tlRender/player/?url=https://aswf-dpel-assets.s3.amazonaws.com/picchu/aws-picchu-edit-4096x2048.otioz),
+  a bundle in 4K
+* [Netflix Animation Studios ALab](https://grizzlypeak3d.github.io/tlRender/player/?url=https://aswf-dpel-assets.s3.amazonaws.com/alab-trailer/alab_mk020_final_edit.h264.otioz),
+  a bundle
 * [Test pattern](https://grizzlypeak3d.github.io/tlRender/player/?url=test.otio)
 
-ASC StEM2 and AWS Picchu Edit are read from the
+The first three are read from the
 [ASWF Digital Production Example Library](https://dpel.aswf.io).
 
 The page draws the controls over the picture, where they fade while it
@@ -146,8 +148,11 @@ scrub along, and the transport. The samples are in the menu at the top
 left. The "classic" query shows the example's own controls, with the
 timeline widget.
 
-The "url" query plays a movie or a timeline from any host that allows
-cross-origin range reads. The page asks the browser for as much memory
+The "url" query plays a movie, a timeline (.otio) or a bundle (.otioz)
+from any host that allows cross-origin range reads. A bundle is read
+where it is: its timeline and the ranges of it that hold the media being
+played, which can be MP4 or QuickTime movies the browser decodes, WAV
+audio and JPEG stills. The page asks the browser for as much memory
 as it will give, from 2GB down; a "mem" query names the maximum in
 megabytes for a browser that refuses even the smallest, or for trying
 one. Decoded frames stay on the GPU: the browser imports each one into a
