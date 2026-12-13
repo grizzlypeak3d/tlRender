@@ -144,8 +144,8 @@ The first three are read from the
 
 The page draws the controls over the picture, where they fade while it
 plays: the timeline as a strip to scrub along, a block a clip with its
-picture in it, the transport, and the clips as a grid to pick from. A
-drag across the picture steps through the frames. The samples are in
+picture in it and the sound under it, the transport, and the clips as a
+grid to pick from. A drag across the picture steps through the frames. The samples are in
 the menu at the top left. The "classic" query shows the example's own
 controls, with the timeline widget.
 

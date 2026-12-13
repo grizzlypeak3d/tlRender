@@ -113,8 +113,6 @@ root.innerHTML =
             '<button type="button" class="tl-btn tl-title" id="tl-title" aria-haspopup="true" aria-expanded="false" title="Samples">' +
                 '<span id="tl-name">tlRender</span>' + icon('chevron') + '</button>' +
             button('tl-clips', 'grid', 'Clips (C)') +
-            button('tl-prev-clip', 'prevClip', 'Previous clip (Up)') +
-            button('tl-next-clip', 'nextClip', 'Next clip (Down)') +
             '<div class="tl-clip" id="tl-clip"></div>' +
             button('tl-info-btn', 'info', 'Information (I)') +
             button('tl-fit', 'fit', 'Fit the picture (Backspace)', 'tl-narrow-hide') +
@@ -134,8 +132,12 @@ root.innerHTML =
                 button('tl-play', 'play', 'Play (Space)', 'tl-play') +
                 button('tl-next-frame', 'nextFrame', 'Next frame (Right)', 'tl-narrow-hide') +
                 button('tl-end', 'end', 'End (End)') +
-                '<button type="button" class="tl-btn tl-loop" id="tl-loop" title="Loop the clip (L)" aria-pressed="false">' +
-                    icon('loop') + '<span>Loop Clip</span></button>' +
+                '<div class="tl-clip-step">' +
+                    button('tl-prev-clip', 'prevClip', 'Previous clip (Up)') +
+                    '<button type="button" class="tl-btn tl-loop" id="tl-loop" title="Loop the clip (L)" aria-pressed="false">' +
+                        icon('loop') + '<span>Loop Clip</span></button>' +
+                    button('tl-next-clip', 'nextClip', 'Next clip (Down)') +
+                '</div>' +
                 '<div class="tl-spacer"></div>' +
                 '<div class="tl-volume">' +
                     button('tl-mute', 'volume', 'Mute (M)') +
@@ -293,14 +295,30 @@ function draw()
 //
 // Pictures: the frame at a time, so many pixels high, asked of the
 // application once and kept. A picture not arrived by the time nothing
-// wants it is let go.
+// wants it is let go. They are asked for a few at a time, and one at a
+// time while the picture plays: each is a read from the server, which
+// playing wants for itself.
 //
 
 var thumbs = {};
 var thumbIds = {};
+var thumbQueue = [];
+var thumbAsked = 0;
 var thumbNextId = 1;
 var thumbStamp = 0;
 var THUMBS_MAX = 600;
+
+function thumbPump()
+{
+    var most = state.playback ? 1 : 4;
+    while (thumbAsked < most && thumbQueue.length)
+    {
+        var entry = thumbQueue.shift();
+        entry.asked = true;
+        ++thumbAsked;
+        call('tlThumbnail', entry.id, entry.seconds, entry.height);
+    }
+}
 
 function thumbKey(frame, height) { return frame + '@' + height; }
 
@@ -310,9 +328,13 @@ function thumbGet(frame, height)
     var entry = thumbs[key];
     if (!entry)
     {
-        entry = thumbs[key] = { key: key, canvas: null, id: thumbNextId++, stamp: 0 };
+        entry = thumbs[key] = {
+            key: key, canvas: null, id: thumbNextId++, stamp: 0, asked: false,
+            seconds: (frame + .1) / state.info.rate, height: height
+        };
         thumbIds[entry.id] = entry;
-        call('tlThumbnail', entry.id, (frame + .1) / state.info.rate, height);
+        thumbQueue.push(entry);
+        thumbPump();
     }
     entry.stamp = ++thumbStamp;
     return entry;
@@ -322,9 +344,18 @@ function thumbDrop(entry)
 {
     if (entry && !entry.canvas && thumbs[entry.key] === entry)
     {
-        call('tlThumbnailCancel', entry.id);
+        if (entry.asked)
+        {
+            call('tlThumbnailCancel', entry.id);
+            thumbAsked = Math.max(0, thumbAsked - 1);
+        }
+        else
+        {
+            thumbQueue.splice(thumbQueue.indexOf(entry), 1);
+        }
         delete thumbIds[entry.id];
         delete thumbs[entry.key];
+        thumbPump();
     }
 }
 
@@ -366,6 +397,9 @@ function drawCover(c, image, x, y, w, h)
 //
 
 var RAIL = 7;
+// The row of sound under the blocks, and the gap above it.
+var WAVE_H = 22;
+var WAVE_GAP = 3;
 var PICTURE_MIN = 18;
 var NAME_MIN = 44;
 var FRAME_MAX = 16;
@@ -447,14 +481,17 @@ function stripLayout()
     var dpr = Math.min(2, window.devicePixelRatio || 1);
     var width = el.strip.clientWidth;
     var height = el.strip.clientHeight;
-    var blockH = height - RAIL;
+    var waveH = state.info.audio ? WAVE_H : 0;
+    var blockH = height - RAIL - (waveH ? waveH + WAVE_GAP : 0);
     var aspect = state.info.aspect > 0 ? state.info.aspect : 16 / 9;
     var tileW = blockH * aspect;
     var thumbH = Math.max(16, Math.round(blockH * dpr));
     var out = {
         dpr: dpr, width: width, height: height, blockH: blockH, thumbH: thumbH,
+        waveH: waveH, waveStep: 1, waveWindows: 1,
         blocks: [], tiles: [], base: null, baseDirty: true
     };
+    waveLayout(out);
     var wanted = {};
     for (var i = 0; i < state.clips.length; ++i)
     {
@@ -500,6 +537,108 @@ function stripLayout()
     stripLast = out;
     thumbTrim();
     return out;
+}
+
+//
+// The sound, a row under the blocks: how loud it is along the
+// timeline, the clip playing's in the controls' color. The sound is
+// on a server, and reading all of it would be downloading most of the
+// file, so it is sampled: a short window every few pixels, asked of
+// the application a second at a time and kept. Zoomed in, the windows
+// are closer together.
+//
+
+var wave = { peaks: {} };
+
+// The seconds asked for are whole seconds of the timeline's clock,
+// which its start need not be on: how far before the start the first
+// of them begins.
+function waveOffset()
+{
+    return Math.floor(state.info.start) - state.info.start;
+}
+
+function waveLayout(s)
+{
+    if (!s.waveH)
+    {
+        return;
+    }
+    // A window every three pixels or so: so many a second, or a second
+    // in so many.
+    var pps = s.width / stripVisible();
+    if (pps >= 6)
+    {
+        s.waveWindows = Math.min(
+            8, Math.pow(2, Math.floor(Math.log(pps / 3) / Math.LN2)));
+    }
+    else if (pps < 3)
+    {
+        s.waveStep = Math.pow(2, Math.ceil(Math.log(3 / pps) / Math.LN2));
+    }
+    // What was asked for at another zoom and not read yet is not
+    // wanted now.
+    call('tlWaveformCancel');
+    var offset = waveOffset();
+    var first = Math.floor((state.viewStart - offset) / s.waveStep) * s.waveStep;
+    var last = Math.min(
+        Math.ceil(state.info.duration - offset),
+        state.viewStart + stripVisible() - offset);
+    for (var second = first; second < last; second += s.waveStep)
+    {
+        var have = wave.peaks[second];
+        if (!have || have.length < s.waveWindows)
+        {
+            call('tlWaveform', second, s.waveWindows);
+        }
+    }
+}
+
+function drawWave(c, s)
+{
+    var y = RAIL + s.blockH + WAVE_GAP;
+    var mid = y + s.waveH / 2;
+    c.fillStyle = 'rgba(255, 255, 255, .08)';
+    c.fillRect(0, y, s.width, s.waveH);
+    var clip = state.current >= 0 && state.clips.length > 1 ?
+        state.clips[state.current] : null;
+    var offset = waveOffset();
+    var first = Math.floor((state.viewStart - offset) / s.waveStep) * s.waveStep;
+    var last = state.viewStart + stripVisible() - offset;
+    for (var second = first; second < last; second += s.waveStep)
+    {
+        var peaks = wave.peaks[second];
+        if (!peaks)
+        {
+            continue;
+        }
+        // Zoomed out, a second's loudest stands for the seconds to the
+        // next one read.
+        var count = s.waveStep > 1 ? 1 : peaks.length;
+        var span = s.waveStep / count;
+        for (var i = 0; i < count; ++i)
+        {
+            var value = peaks[i];
+            if (s.waveStep > 1)
+            {
+                for (var j = 1; j < peaks.length; ++j)
+                {
+                    value = Math.max(value, peaks[j]);
+                }
+            }
+            // In decibels, down to -48: a quiet scene still shows.
+            var level = value > 0 ?
+                Math.max(0, Math.min(1, 1 + Math.log(value) / Math.LN10 * 20 / 48)) : 0;
+            var half = Math.max(.5, level * (s.waveH / 2 - 1));
+            var t = second + offset + i * span;
+            var x0 = stripX(t);
+            var x1 = stripX(t + span);
+            c.fillStyle = clip && t + span / 2 >= clip.start &&
+                t + span / 2 < clip.start + clip.duration ?
+                ACCENT : 'rgba(255, 255, 255, .55)';
+            c.fillRect(x0, mid - half, Math.max(1, x1 - x0), half * 2);
+        }
+    }
 }
 
 function drawStripBase(s)
@@ -558,6 +697,10 @@ function drawStripBase(s)
             c.fillText(state.clips[block.index].name, x, RAIL + 3);
             c.restore();
         });
+    }
+    if (s.waveH)
+    {
+        drawWave(c, s);
     }
     s.baseDirty = false;
 }
@@ -776,6 +919,11 @@ function setCurrent(index)
     if (index >= 0 && cards[index])
     {
         cards[index].el.setAttribute('aria-current', 'true');
+    }
+    if (strip && strip.waveH)
+    {
+        // The clip playing's sound is in another color.
+        strip.baseDirty = true;
     }
 }
 
@@ -1048,6 +1196,25 @@ document.addEventListener('pointermove', function(event) {
 }, true);
 document.addEventListener('pointerup', shuttleEnd, true);
 document.addEventListener('pointercancel', shuttleEnd, true);
+
+//
+// A press that began on a control ends on it. The application's window
+// layer listens for every release over its canvas, which the controls
+// are over, and cancels it: a slider that never sees the release goes
+// on following the pointer with no button down.
+//
+
+var pressOnControls = false;
+document.addEventListener('mousedown', function(event) {
+    pressOnControls = root.contains(event.target);
+}, true);
+document.addEventListener('mouseup', function(event) {
+    if (pressOnControls)
+    {
+        pressOnControls = false;
+        event.stopPropagation();
+    }
+}, true);
 
 //
 // The buttons.
@@ -1442,6 +1609,7 @@ globalThis.tlUI = {
         var sample = currentSample();
         el.name.textContent = sample ? sample.name : info.name;
         document.title = el.name.textContent;
+        root.classList.toggle('tl-sound', !!info.audio);
         strip = null;
         buildCards();
         invalidate();
@@ -1468,6 +1636,7 @@ globalThis.tlUI = {
             el.big.hidden = true;
             state.following = true;
         }
+        thumbPump();
         el.play.innerHTML = icon(value ? 'pause' : 'play');
         var label = value ? 'Stop (Space)' : 'Play (Space)';
         el.play.title = label;
@@ -1500,10 +1669,29 @@ globalThis.tlUI = {
         drawInfo();
     },
 
+    // How loud a second of the sound is, at so many points along it.
+    waveform: function(second, peaks) {
+        var have = wave.peaks[second];
+        if (!have || peaks.length >= have.length)
+        {
+            wave.peaks[second] = peaks;
+            if (strip)
+            {
+                strip.baseDirty = true;
+                invalidate();
+            }
+        }
+    },
+
     // The picture asked for under a number, as RGBA, top down.
     thumbnail: function(id, pixels, width, height) {
         var entry = thumbIds[id];
         delete thumbIds[id];
+        if (entry)
+        {
+            thumbAsked = Math.max(0, thumbAsked - 1);
+        }
+        thumbPump();
         if (!entry || width < 1 || height < 1)
         {
             return;

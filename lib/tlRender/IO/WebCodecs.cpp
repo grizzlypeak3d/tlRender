@@ -740,6 +740,12 @@ namespace tl
             struct AudioRequest
             {
                 OTIO_NS::TimeRange timeRange;
+                //! Read only so many short windows of the range, evenly
+                //! spaced, and leave the rest silent (the
+                //! "WebCodecs/AudioWindows" option): what a waveform of a
+                //! file on a server can afford, where reading all of the
+                //! sound is downloading all of it.
+                int windows = 0;
                 std::promise<AudioData> promise;
             };
             RequestCondition condition;
@@ -910,11 +916,16 @@ namespace tl
 
         std::future<AudioData> AudioRead::readAudio(
             const OTIO_NS::TimeRange& timeRange,
-            const IOOptions&)
+            const IOOptions& options)
         {
             FTK_P();
             auto request = std::make_shared<Private::AudioRequest>();
             request->timeRange = timeRange;
+            if (auto i = options.find("WebCodecs/AudioWindows");
+                i != options.end())
+            {
+                request->windows = std::max(0, std::atoi(i->second.c_str()));
+            }
             return p.audioRequests.push(request);
         }
 
@@ -975,32 +986,67 @@ namespace tl
                             }
                             p.scratch = Audio::create(p.native, count);
                         }
-                        p.control->targetUs =
+                        const double start =
                             audioRequest->timeRange.start_time().
                                 rescaled_to(rate).value() -
                             p.info.audioTime->start_time().value();
-                        p.control->ptr = reinterpret_cast<uintptr_t>(
-                            p.scratch->getData());
-                        p.control->cap =
-                            count * p.native.getByteCount();
-                        p.control->command = 1;
-                        ++seq;
-                        __atomic_store_n(
-                            &p.control->requestSeq, seq, __ATOMIC_SEQ_CST);
-                        emscripten_futex_wake(&p.control->requestSeq, 1);
-
-                        // Sliced like the video wait.
+                        const size_t frameBytes = p.native.getByteCount();
                         const int gen = p.cancelGen;
-                        bool delivered = false;
-                        for (int i = 0; i < 10 && !delivered; ++i)
+                        // Ask the worker for so many samples from an
+                        // offset into the request, and wait for them.
+                        const auto read = [&p, &seq, start, frameBytes, gen](
+                            size_t offset, size_t samples, int mode)
                         {
-                            delivered = waitResponse(p.control, seq, 100.0);
-                            if (!delivered && gen != p.cancelGen)
+                            p.control->targetUs = start + offset;
+                            p.control->ptr = reinterpret_cast<uintptr_t>(
+                                p.scratch->getData() + offset * frameBytes);
+                            p.control->cap = samples * frameBytes;
+                            p.control->mode = mode;
+                            p.control->command = 1;
+                            ++seq;
+                            __atomic_store_n(
+                                &p.control->requestSeq, seq, __ATOMIC_SEQ_CST);
+                            emscripten_futex_wake(&p.control->requestSeq, 1);
+
+                            // Sliced like the video wait.
+                            bool delivered = false;
+                            for (int i = 0; i < 10 && !delivered; ++i)
                             {
-                                break;
+                                delivered = waitResponse(p.control, seq, 100.0);
+                                if (!delivered && gen != p.cancelGen)
+                                {
+                                    break;
+                                }
+                            }
+                            return delivered && p.control->deliveredTs >= 0.0;
+                        };
+                        bool delivered = false;
+                        if (audioRequest->windows > 0 && count > 0)
+                        {
+                            // A thirtieth of a second at most, every so
+                            // often; silence between.
+                            const size_t windows = std::min(
+                                static_cast<size_t>(audioRequest->windows), count);
+                            const size_t samples = std::max(
+                                static_cast<size_t>(1),
+                                std::min(
+                                    count / windows,
+                                    static_cast<size_t>(rate / 30.0)));
+                            memset(
+                                p.scratch->getData(), 0, count * frameBytes);
+                            for (size_t i = 0;
+                                i < windows && gen == p.cancelGen;
+                                ++i)
+                            {
+                                delivered |= read(
+                                    i * count / windows, samples, 1);
                             }
                         }
-                        if (delivered && p.control->deliveredTs >= 0.0)
+                        else
+                        {
+                            delivered = read(0, count, 0);
+                        }
+                        if (delivered)
                         {
                             auto audio = Audio::create(p.info.audio, count);
                             const size_t in = p.native.channelCount;
