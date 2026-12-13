@@ -2,22 +2,23 @@
    Copyright Contributors to the tlRender project.
 
    The player's controls, drawn by the page over the picture: a bar at
-   the top and a panel at the bottom, which fade while the picture
-   plays and nothing is touched. See ui.js. */
+   the top and a bar at the bottom, which fade while the picture plays
+   and nothing is touched. See ui.js. */
 
 .tl-ui {
-    --tl-accent: #f2a549;
-    --tl-panel: rgba(24, 24, 26, .74);
-    --tl-line: rgba(255, 255, 255, .1);
+    --tl-accent: #0a84ff;
+    --tl-bar: rgba(0, 0, 0, .82);
+    --tl-line: rgba(255, 255, 255, .12);
     --tl-text: rgba(255, 255, 255, .92);
     --tl-dim: rgba(255, 255, 255, .58);
+    --tl-faint: rgba(255, 255, 255, .36);
     --tl-hit: 36px;
-    --tl-gap: 12px;
-    --tl-card-h: 64px;
+    --tl-pad: 12px;
+    --tl-strip-h: 62px;
     position: fixed;
     inset: 0;
-    /* The picture under the controls is the application's: it pans and
-       zooms with the pointer wherever a control is not. */
+    /* The picture under the controls is the application's: the pointer
+       reaches it wherever a control is not. */
     pointer-events: none;
     color: var(--tl-text);
     font: 13px/1.3 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
@@ -26,10 +27,10 @@
     touch-action: manipulation;
 }
 @media (pointer: coarse) {
-    .tl-ui { --tl-hit: 44px; --tl-card-h: 56px; }
+    .tl-ui { --tl-hit: 44px; }
 }
 @media (max-height: 460px) {
-    .tl-ui { --tl-gap: 8px; --tl-card-h: 44px; }
+    .tl-ui { --tl-pad: 8px; --tl-strip-h: 44px; }
 }
 .tl-ui [hidden] { display: none !important; }
 .tl-ui button {
@@ -48,57 +49,34 @@
     position: absolute;
     left: 0;
     right: 0;
-    display: flex;
-    justify-content: center;
-    transition: opacity .3s ease, transform .3s ease;
+    transition: opacity .2s linear;
 }
-.tl-top {
-    top: 0;
-    padding: calc(var(--tl-gap) + env(safe-area-inset-top, 0px))
-        calc(var(--tl-gap) + env(safe-area-inset-right, 0px)) 0
-        calc(var(--tl-gap) + env(safe-area-inset-left, 0px));
-}
-.tl-bottom {
-    bottom: 0;
-    padding: 0 calc(var(--tl-gap) + env(safe-area-inset-right, 0px))
-        calc(var(--tl-gap) + env(safe-area-inset-bottom, 0px))
-        calc(var(--tl-gap) + env(safe-area-inset-left, 0px));
-}
+.tl-top { top: 0; }
+.tl-bottom { bottom: 0; }
 .tl-idle .tl-chrome { opacity: 0; }
-.tl-idle .tl-top { transform: translateY(-8px); }
-.tl-idle .tl-bottom { transform: translateY(8px); }
 .tl-idle .tl-chrome * { pointer-events: none !important; }
-@media (prefers-reduced-motion: reduce) {
-    .tl-chrome { transition: opacity .3s ease; }
-    .tl-idle .tl-top, .tl-idle .tl-bottom { transform: none; }
-}
 
-.tl-bar, .tl-panel, .tl-menu, .tl-info {
-    pointer-events: auto;
-    background: var(--tl-panel);
-    -webkit-backdrop-filter: blur(24px) saturate(1.5);
-    backdrop-filter: blur(24px) saturate(1.5);
-    border: 1px solid var(--tl-line);
-    border-radius: 14px;
-    box-sizing: border-box;
-}
+/* The bars, edge to edge. */
 .tl-bar {
+    pointer-events: auto;
+    background: var(--tl-bar);
+    box-sizing: border-box;
     display: flex;
     align-items: center;
-    gap: 4px;
-    width: 100%;
-    max-width: 1100px;
-    padding: 4px;
+    gap: 2px;
     min-width: 0;
+    padding: calc(6px + env(safe-area-inset-top, 0px))
+        calc(var(--tl-pad) + env(safe-area-inset-right, 0px)) 6px
+        calc(var(--tl-pad) + env(safe-area-inset-left, 0px));
 }
-.tl-panel {
-    width: 100%;
-    max-width: 1100px;
-    padding: 8px 8px 4px 8px;
-    min-width: 0;
+.tl-bar-bottom {
+    display: block;
+    padding: 8px calc(var(--tl-pad) + env(safe-area-inset-right, 0px))
+        calc(6px + env(safe-area-inset-bottom, 0px))
+        calc(var(--tl-pad) + env(safe-area-inset-left, 0px));
 }
 
-/* Buttons. */
+/* Buttons, in the controls' color. */
 .tl-btn {
     display: inline-flex;
     align-items: center;
@@ -108,9 +86,9 @@
     min-width: var(--tl-hit);
     height: var(--tl-hit);
     padding: 0 8px;
-    border-radius: 10px;
+    border-radius: 8px;
     white-space: nowrap;
-    transition: background-color .12s ease;
+    color: var(--tl-accent) !important;
 }
 .tl-btn:hover { background: rgba(255, 255, 255, .1); }
 .tl-btn:active { background: rgba(255, 255, 255, .18); }
@@ -118,50 +96,53 @@
     outline: 2px solid var(--tl-accent);
     outline-offset: -2px;
 }
-.tl-btn[aria-pressed="true"] { color: var(--tl-accent); }
+/* On is filled: the color alone is what every button has. */
+.tl-btn[aria-pressed="true"] {
+    background: var(--tl-accent);
+    color: #fff !important;
+}
 .tl-btn:disabled { opacity: .35; cursor: default; background: none; }
 .tl-title {
     min-width: 0;
     flex: 0 1 auto;
-    padding: 0 10px 0 12px;
-    font-weight: 600;
+    padding: 0 6px 0 8px;
 }
 .tl-title span { overflow: hidden; text-overflow: ellipsis; }
-.tl-title svg { width: 14px; height: 14px; flex: none; opacity: .7; }
+.tl-title svg { width: 14px; height: 14px; flex: none; }
 .tl-clip {
     flex: 1 1 0;
     min-width: 0;
-    padding: 0 8px;
+    padding: 0 10px;
     overflow: hidden;
     white-space: nowrap;
     text-overflow: ellipsis;
-    color: var(--tl-dim);
 }
-.tl-clip b { color: var(--tl-text); font-weight: 500; }
+.tl-clip b { font-weight: 600; font-size: 15px; font-variant-numeric: tabular-nums; }
+.tl-clip span { color: var(--tl-dim); font-size: 15px; margin-left: 8px; }
+.tl-clip small { color: var(--tl-faint); font-size: 11px; margin-left: 8px; }
 
 /* The samples menu and the information panel hang under the bar. */
-.tl-top { flex-direction: column; align-items: center; }
-.tl-drop {
-    position: relative;
-    width: 100%;
-    max-width: 1100px;
-    height: 0;
-}
+.tl-drop { position: relative; height: 0; }
 .tl-menu, .tl-info {
+    pointer-events: auto;
     position: absolute;
     top: 6px;
+    box-sizing: border-box;
     padding: 6px;
-    max-width: min(360px, 100%);
+    max-width: min(360px, calc(100% - 2 * var(--tl-pad)));
     max-height: 60vh;
     overflow: auto;
+    background: rgba(28, 28, 30, .97);
+    border: 1px solid var(--tl-line);
+    border-radius: 10px;
 }
-.tl-menu { left: 0; }
-.tl-info { right: 0; padding: 12px 14px; min-width: 220px; }
+.tl-menu { left: var(--tl-pad); }
+.tl-info { right: var(--tl-pad); padding: 12px 14px; min-width: 220px; }
 .tl-item {
     display: block;
     width: 100%;
     padding: 8px 10px !important;
-    border-radius: 9px;
+    border-radius: 7px;
     text-align: left;
 }
 .tl-item:hover { background: rgba(255, 255, 255, .1); }
@@ -195,22 +176,18 @@
     width: 84px;
     height: 84px;
     border-radius: 50% !important;
-    background: var(--tl-panel) !important;
-    -webkit-backdrop-filter: blur(24px) saturate(1.5);
-    backdrop-filter: blur(24px) saturate(1.5);
-    border: 1px solid var(--tl-line) !important;
+    background: var(--tl-bar) !important;
     display: flex;
     align-items: center;
     justify-content: center;
-    transition: transform .15s ease, opacity .3s ease;
 }
 .tl-big svg { width: 36px; height: 36px; margin-left: 4px; }
-.tl-big:hover { transform: scale(1.06); }
+.tl-big:hover { background: rgba(40, 40, 42, .9) !important; }
 .tl-status {
     max-width: 520px;
     padding: 12px 16px;
-    border-radius: 12px;
-    background: var(--tl-panel);
+    border-radius: 10px;
+    background: var(--tl-bar);
     text-align: center;
     color: var(--tl-dim);
     overflow-wrap: anywhere;
@@ -230,46 +207,47 @@
     75% { content: "..."; }
 }
 
-/* The clips, a card each. */
-.tl-cards {
-    display: flex;
-    gap: 6px;
-    margin: 0 0 6px 0;
-    padding: 2px;
-    overflow-x: auto;
-    overflow-y: hidden;
-    scrollbar-width: none;
+/* The clips, a grid of cards over the picture, between the bars. */
+.tl-wall {
+    pointer-events: auto;
+    position: absolute;
+    inset: 0;
+    box-sizing: border-box;
+    overflow-y: auto;
     overscroll-behavior: contain;
-    -webkit-overflow-scrolling: touch;
+    background: #000;
 }
-.tl-cards::-webkit-scrollbar { display: none; }
+.tl-cards {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(168px, 1fr));
+    gap: 12px;
+    padding: 12px calc(var(--tl-pad) + env(safe-area-inset-right, 0px)) 12px
+        calc(var(--tl-pad) + env(safe-area-inset-left, 0px));
+}
 .tl-card {
-    position: relative;
-    flex: none;
     display: flex !important;
     flex-direction: column;
-    width: var(--tl-card-w, 114px);
-    border-radius: 8px !important;
+    min-width: 0;
+    border-radius: 6px !important;
     overflow: hidden;
-    background: rgba(255, 255, 255, .06) !important;
+    background: rgba(255, 255, 255, .08) !important;
     text-align: left;
     box-shadow: inset 0 0 0 1px var(--tl-line);
-    transition: background-color .12s ease;
 }
-.tl-card:hover { background: rgba(255, 255, 255, .14) !important; }
+.tl-card:hover { background: rgba(255, 255, 255, .16) !important; }
 .tl-card canvas {
     display: block;
     width: 100%;
-    height: var(--tl-card-h);
+    aspect-ratio: var(--tl-aspect, 1.778);
     object-fit: cover;
-    background: rgba(0, 0, 0, .35);
+    background: rgba(0, 0, 0, .5);
 }
 .tl-card-text {
     display: flex;
     align-items: baseline;
-    gap: 5px;
-    padding: 4px 6px 5px 6px;
-    font-size: 11px;
+    gap: 6px;
+    padding: 5px 8px 6px 8px;
+    font-size: 12px;
     line-height: 1.2;
     color: var(--tl-dim);
     white-space: nowrap;
@@ -285,24 +263,21 @@
 .tl-card[aria-current="true"] { box-shadow: inset 0 0 0 2px var(--tl-accent); }
 .tl-card[aria-current="true"] .tl-card-text b { color: var(--tl-accent); }
 
-/* The whole timeline, a block a clip, to scrub along. */
+/* The timeline, a block a clip, to scrub along. */
 .tl-strip {
     position: relative;
-    height: 26px;
+    height: var(--tl-strip-h);
     cursor: pointer;
     touch-action: none;
 }
-@media (pointer: coarse) {
-    .tl-strip { height: 34px; }
-}
-.tl-strip canvas { display: block; width: 100%; height: 100%; }
+.tl-strip canvas { display: block; width: 100%; height: 100%; border-radius: 3px; }
 .tl-tip {
     position: absolute;
     bottom: 100%;
     margin-bottom: 6px;
     padding: 4px 8px;
-    border-radius: 7px;
-    background: rgba(10, 10, 12, .92);
+    border-radius: 6px;
+    background: rgba(28, 28, 30, .97);
     border: 1px solid var(--tl-line);
     font-size: 12px;
     white-space: nowrap;
@@ -313,38 +288,44 @@
 .tl-tip span { color: var(--tl-dim); margin-left: 8px; }
 
 /* Transport. */
-.tl-row { display: flex; align-items: center; gap: 2px; min-width: 0; }
+.tl-row {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    min-width: 0;
+    margin-top: 6px;
+}
 .tl-row .tl-play svg { width: 24px; height: 24px; }
+.tl-loop { padding: 0 12px; margin-left: 8px; border-radius: 999px; height: 30px; }
+.tl-loop span { font-size: 14px; }
 .tl-time {
     flex: none;
-    padding: 0 10px;
+    padding: 0 0 0 10px;
+    font-size: 15px;
+    color: var(--tl-dim);
     font-variant-numeric: tabular-nums;
     white-space: nowrap;
 }
-.tl-time span { color: var(--tl-dim); }
 .tl-spacer { flex: 1 1 0; min-width: 0; }
 .tl-volume { display: flex; align-items: center; }
 .tl-volume input {
-    width: 0;
-    opacity: 0;
-    margin: 0;
+    width: 84px;
+    margin: 0 8px 0 2px;
     height: var(--tl-hit);
     accent-color: var(--tl-accent);
-    transition: width .15s ease, opacity .15s ease, margin .15s ease;
     cursor: pointer;
-}
-.tl-volume:hover input, .tl-volume:focus-within input {
-    width: 84px;
-    opacity: 1;
-    margin: 0 8px 0 2px;
 }
 @media (pointer: coarse) {
     /* The device's own buttons set the volume. */
     .tl-volume input { display: none; }
 }
-@media (max-width: 560px) {
+@media (max-width: 640px) {
     .tl-narrow-hide { display: none !important; }
-    .tl-time span { display: none; }
-    .tl-time { padding: 0 6px; }
+    .tl-volume input { display: none; }
+    .tl-loop span { display: none; }
+    .tl-clip span, .tl-clip small { display: none; }
+    /* The clip's number whole; the sample's name is what gives way. */
+    .tl-clip { flex: 1 0 auto; padding: 0 6px; }
+    .tl-row { gap: 2px; }
 }
 body.tl-hide-cursor canvas { cursor: none; }

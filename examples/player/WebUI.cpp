@@ -519,34 +519,51 @@ extern "C"
         }
     }
 
-    //! Ask for a clip's picture, so many pixels high; it arrives at
-    //! the page's thumbnail().
-    EMSCRIPTEN_KEEPALIVE void tlThumbnail(int index, int height)
+    //! Loop a part of the timeline, from a time to another in seconds;
+    //! nothing to loop is the whole of it again.
+    EMSCRIPTEN_KEEPALIVE void tlSetInOut(double start, double end)
+    {
+        if (auto p = WebUIAccess::get())
+        {
+            if (end > start)
+            {
+                // The last frame that starts before the end.
+                const OTIO_NS::RationalTime first = p->toTime(start);
+                const OTIO_NS::RationalTime last = p->toTime(
+                    end - .5 / p->rate);
+                p->player->setInOutRange(
+                    OTIO_NS::TimeRange::range_from_start_end_time_inclusive(
+                        first, std::max(first, last)));
+            }
+            else
+            {
+                p->player->resetInPoint();
+                p->player->resetOutPoint();
+            }
+        }
+    }
+
+    //! Ask for the picture at a time, so many pixels high; it arrives
+    //! at the page's thumbnail() under the number given here.
+    EMSCRIPTEN_KEEPALIVE void tlThumbnail(int id, double seconds, int height)
     {
         auto p = WebUIAccess::get();
         if (p &&
-            index >= 0 &&
-            index < static_cast<int>(p->clips.size()) &&
             height > 0 &&
-            p->thumbnails.find(index) == p->thumbnails.end())
+            p->thumbnails.find(id) == p->thumbnails.end())
         {
-            // A little way in, rather than the first frame: a clip
-            // that fades up starts on black.
-            const auto& clip = p->clips[index];
-            const double seconds =
-                clip.start + std::min(1.0, clip.duration / 2.0);
-            p->thumbnails[index] = p->thumbnailSystem->getThumbnail(
+            p->thumbnails[id] = p->thumbnailSystem->getThumbnail(
                 p->player->getPath(),
                 height,
                 p->toTime(seconds));
         }
     }
 
-    EMSCRIPTEN_KEEPALIVE void tlThumbnailCancel(int index)
+    EMSCRIPTEN_KEEPALIVE void tlThumbnailCancel(int id)
     {
         if (auto p = WebUIAccess::get())
         {
-            const auto i = p->thumbnails.find(index);
+            const auto i = p->thumbnails.find(id);
             if (i != p->thumbnails.end())
             {
                 p->thumbnailSystem->cancelRequests({ i->second.id });
