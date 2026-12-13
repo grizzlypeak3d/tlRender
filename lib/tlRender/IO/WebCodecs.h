@@ -8,11 +8,12 @@
 
 namespace tl
 {
-    //! Movie reading in the browser.
+    //! Movie reading in the browser, with WAV audio and JPEG stills.
     //!
     //! The browser supplies the decoders through WebCodecs and mp4box.js
     //! supplies the demuxer, so the page's shell has to include
-    //! mp4box.js. The path is fetched as a URL relative to the page.
+    //! mp4box.js. The path is fetched as a URL relative to the page; a
+    //! member of a bundle is fetched as a range of the bundle's URL.
     //! Everything asynchronous runs on the main thread; the reader's
     //! thread requests a frame and waits, and the completion crosses
     //! back over shared memory.
@@ -24,6 +25,7 @@ namespace tl
         protected:
             void _init(
                 const ftk::Path&,
+                const std::vector<ftk::MemFile>&,
                 const IOOptions&,
                 const std::shared_ptr<ftk::LogSystem>&);
 
@@ -35,6 +37,7 @@ namespace tl
             //! Create a new reader.
             TL_IO_API static std::shared_ptr<VideoRead> create(
                 const ftk::Path&,
+                const std::vector<ftk::MemFile>&,
                 const IOOptions&,
                 const std::shared_ptr<ftk::LogSystem>&);
 
@@ -52,14 +55,15 @@ namespace tl
             FTK_PRIVATE();
         };
 
-        //! WebCodecs audio reader. The track decodes whole in the
-        //! worker -- every AAC frame is a key frame -- so any range of
-        //! samples is a copy.
+        //! WebCodecs audio reader. Every AAC frame is a key frame, and
+        //! WAV samples are read as they are stored, so any range of
+        //! samples can be asked for.
         class TL_IO_API_TYPE AudioRead : public IAudioRead
         {
         protected:
             void _init(
                 const ftk::Path&,
+                const std::vector<ftk::MemFile>&,
                 const IOOptions&,
                 const std::shared_ptr<ftk::LogSystem>&);
 
@@ -71,6 +75,7 @@ namespace tl
             //! Create a new reader.
             TL_IO_API static std::shared_ptr<AudioRead> create(
                 const ftk::Path&,
+                const std::vector<ftk::MemFile>&,
                 const IOOptions&,
                 const std::shared_ptr<ftk::LogSystem>&);
 
