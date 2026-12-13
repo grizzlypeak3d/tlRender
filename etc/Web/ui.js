@@ -20,10 +20,12 @@ if (new URLSearchParams(location.search).has('classic'))
 }
 
 // The timelines to try, from the menu. Media on another host is read
-// from there, only as much as plays. The first two are from the ASWF
+// from there, only as much as plays. The first three are from the ASWF
 // Digital Production Example Library, whose license asks for the
-// copyright notice wherever their pictures are shown (see
-// LICENSE_ASWF_Digital_Assets.txt).
+// copyright notice wherever their pictures are shown, and for them to
+// be called by these names (see LICENSE_ASWF_Digital_Assets.txt). The
+// two bundles are the library's own files, read where they are.
+var DPEL = 'https://aswf-dpel-assets.s3.amazonaws.com/';
 var SAMPLES = [
     {
         name: 'ASC StEM2',
@@ -34,10 +36,17 @@ var SAMPLES = [
     },
     {
         name: 'AWS Picchu Edit',
-        url: 'Picchu_Web.otio',
-        note: '18 clips, 4K H.264, 7 minutes',
+        url: DPEL + 'picchu/aws-picchu-edit-4096x2048.otioz',
+        note: 'A bundle: 18 clips, 4K H.264, 21 audio tracks, 7 minutes',
         copyright: 'AWS Picchu Edit Copyright 2023 Amazon Web Services. ' +
             'All rights reserved.'
+    },
+    {
+        name: 'Netflix Animation Studios ALab',
+        url: DPEL + 'alab-trailer/alab_mk020_final_edit.h264.otioz',
+        note: 'A bundle: 31 clips, HD H.264, 2 minutes',
+        copyright: 'Netflix Animation Studios ALab Copyright 2025 Netflix, ' +
+            'Inc. All rights reserved.'
     },
     {
         name: 'Test pattern',
@@ -788,6 +797,20 @@ function currentUrl()
     return new URLSearchParams(location.search).get('url') || DEFAULT_URL;
 }
 
+// The sample that is open, if it is one.
+function currentSample()
+{
+    var url = currentUrl();
+    for (var i = 0; i < SAMPLES.length; ++i)
+    {
+        if (SAMPLES[i].url === url)
+        {
+            return SAMPLES[i];
+        }
+    }
+    return null;
+}
+
 function buildMenu()
 {
     var url = currentUrl();
@@ -799,10 +822,10 @@ function buildMenu()
             '</small>' + (sample.copyright ? '<small>' +
             escapeHtml(sample.copyright) + '</small>' : '') + '</button>';
     });
-    html += '<div class="tl-note">ASC StEM2 and AWS Picchu Edit are read from the ' +
+    html += '<div class="tl-note">The first three are read from the ' +
         '<a href="https://dpel.aswf.io" target="_blank" rel="noopener">ASWF Digital ' +
-        'Production Example Library</a>. A &ldquo;url&rdquo; query plays a movie or a ' +
-        'timeline from any host that allows it.</div>';
+        'Production Example Library</a>. A &ldquo;url&rdquo; query plays a movie, a ' +
+        'timeline or a bundle from any host that allows it.</div>';
     el.menu.innerHTML = html;
     Array.prototype.forEach.call(el.menu.querySelectorAll('.tl-item'), function(item) {
         item.addEventListener('click', function() {
@@ -875,14 +898,9 @@ function drawInfo()
         }
         row('Read ahead', cached.toFixed(1) + ' s');
     }
-    var copyright = '';
-    var url = currentUrl();
-    SAMPLES.forEach(function(sample) {
-        if (sample.url === url && sample.copyright)
-        {
-            copyright = '<p>' + escapeHtml(sample.copyright) + '</p>';
-        }
-    });
+    var sample = currentSample();
+    var copyright = sample && sample.copyright ?
+        '<p>' + escapeHtml(sample.copyright) + '</p>' : '';
     el.info.innerHTML = '<dl>' + rows.join('') + '</dl>' + copyright +
         '<p>Decoded by the browser with WebCodecs and drawn by ' +
         '<a href="https://github.com/grizzlypeak3d/tlRender" target="_blank" ' +
@@ -1041,8 +1059,11 @@ globalThis.tlUI = {
         state.current = -1;
         el.status.hidden = true;
         el.big.hidden = state.played;
-        el.name.textContent = info.name;
-        document.title = info.name;
+        // A sample goes by its name in the menu, which for the library's
+        // is the name their license gives them.
+        var sample = currentSample();
+        el.name.textContent = sample ? sample.name : info.name;
+        document.title = el.name.textContent;
         el.duration.textContent = ' / ' + timecode(info.duration);
         stripLayers = null;
         buildCards();
