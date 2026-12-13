@@ -22,7 +22,8 @@ bool hasWebUI();
 //!   loop(), cache(), stats() and thumbnail().
 //! * From the page, the functions exported at the end of WebUI.cpp:
 //!   tlPlayback(), tlSeek(), tlStep(), tlSetVolume(), tlSetMute(),
-//!   tlSetLoop(), tlFrameView(), tlThumbnail() and tlThumbnailCancel().
+//!   tlSetLoop(), tlSetInOut(), tlFrameView(), tlThumbnail() and
+//!   tlThumbnailCancel().
 //!
 //! Times cross as seconds from the start of the timeline.
 class WebUI : public std::enable_shared_from_this<WebUI>

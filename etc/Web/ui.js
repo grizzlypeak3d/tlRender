@@ -2,9 +2,10 @@
 // Copyright Contributors to the tlRender project.
 //
 // The player's controls, drawn by the page over the picture: a bar at
-// the top with the samples, and a panel at the bottom with the clips
-// as cards, the whole timeline as a strip to scrub along, and the
-// transport. They fade while the picture plays and nothing is touched.
+// the top with the samples and the clip, and a bar at the bottom with
+// the timeline as a strip, a block a clip with its picture in it, and
+// the transport. The clips are also a grid over the picture. The bars
+// fade while the picture plays and nothing is touched.
 //
 // The application tells this what it is doing through the tlUI object
 // made here, and does what this asks through the functions it exports
@@ -56,22 +57,29 @@ var SAMPLES = [
 ];
 var DEFAULT_URL = SAMPLES[0].url;
 var IDLE_MS = 2600;
+// The controls' color, and the playhead's.
+var ACCENT = '#0a84ff';
+var PLAYHEAD = '#ff5d05';
 
 var ICONS = {
     play: '<path d="M7 4.5v15a1 1 0 0 0 1.5.86l12.5-7.5a1 1 0 0 0 0-1.72L8.5 3.64A1 1 0 0 0 7 4.5z"/>',
     pause: '<rect x="5.5" y="4" width="4.5" height="16" rx="1.2"/><rect x="14" y="4" width="4.5" height="16" rx="1.2"/>',
-    prevClip: '<rect x="4" y="5" width="2.6" height="14" rx="1"/><path d="M19.5 5.9v12.2a.8.8 0 0 1-1.24.67L8.9 12.67a.8.8 0 0 1 0-1.34l9.36-6.1a.8.8 0 0 1 1.24.67z"/>',
-    nextClip: '<rect x="17.4" y="5" width="2.6" height="14" rx="1"/><path d="M4.5 5.9v12.2a.8.8 0 0 0 1.24.67l9.36-6.1a.8.8 0 0 0 0-1.34L5.74 5.23a.8.8 0 0 0-1.24.67z"/>',
+    start: '<rect x="4" y="5" width="2.6" height="14" rx="1"/><path d="M19.5 5.9v12.2a.8.8 0 0 1-1.24.67L8.9 12.67a.8.8 0 0 1 0-1.34l9.36-6.1a.8.8 0 0 1 1.24.67z"/>',
+    end: '<rect x="17.4" y="5" width="2.6" height="14" rx="1"/><path d="M4.5 5.9v12.2a.8.8 0 0 0 1.24.67l9.36-6.1a.8.8 0 0 0 0-1.34L5.74 5.23a.8.8 0 0 0-1.24.67z"/>',
     prevFrame: '<rect x="15.6" y="6" width="2.4" height="12" rx="1"/><path d="M13 7v10a.7.7 0 0 1-1.1.58l-7.2-5a.7.7 0 0 1 0-1.16l7.2-5A.7.7 0 0 1 13 7z"/>',
     nextFrame: '<rect x="6" y="6" width="2.4" height="12" rx="1"/><path d="M11 7v10a.7.7 0 0 0 1.1.58l7.2-5a.7.7 0 0 0 0-1.16l-7.2-5A.7.7 0 0 0 11 7z"/>',
+    prevClip: '<path d="M14.7 5.3a1 1 0 0 1 0 1.4L9.4 12l5.3 5.3a1 1 0 1 1-1.4 1.4l-6-6a1 1 0 0 1 0-1.4l6-6a1 1 0 0 1 1.4 0z"/>',
+    nextClip: '<path d="M9.3 5.3a1 1 0 0 0 0 1.4l5.3 5.3-5.3 5.3a1 1 0 1 0 1.4 1.4l6-6a1 1 0 0 0 0-1.4l-6-6a1 1 0 0 0-1.4 0z"/>',
     volume: '<path d="M4 9.5v5a1 1 0 0 0 1 1h3l4.3 3.6a.8.8 0 0 0 1.3-.6v-13a.8.8 0 0 0-1.3-.6L8 8.5H5a1 1 0 0 0-1 1z"/><path d="M16.2 8.3a1 1 0 0 1 1.4.1 5.6 5.6 0 0 1 0 7.2 1 1 0 1 1-1.5-1.3 3.6 3.6 0 0 0 0-4.6 1 1 0 0 1 .1-1.4z"/>',
     mute: '<path d="M4 9.5v5a1 1 0 0 0 1 1h3l4.3 3.6a.8.8 0 0 0 1.3-.6v-13a.8.8 0 0 0-1.3-.6L8 8.5H5a1 1 0 0 0-1 1z"/><path d="M16.3 9.3a1 1 0 0 1 1.4 0l1.3 1.3 1.3-1.3a1 1 0 1 1 1.4 1.4L20.4 12l1.3 1.3a1 1 0 0 1-1.4 1.4L19 13.4l-1.3 1.3a1 1 0 0 1-1.4-1.4l1.3-1.3-1.3-1.3a1 1 0 0 1 0-1.4z"/>',
     loop: '<path d="M7 7h9.6l-1.3-1.3a1 1 0 1 1 1.4-1.4l3 3a1 1 0 0 1 0 1.4l-3 3a1 1 0 0 1-1.4-1.4L16.6 9H7a2 2 0 0 0-2 2v1a1 1 0 1 1-2 0v-1a4 4 0 0 1 4-4zm10 10H7.4l1.3 1.3a1 1 0 1 1-1.4 1.4l-3-3a1 1 0 0 1 0-1.4l3-3a1 1 0 0 1 1.4 1.4L7.4 15H17a2 2 0 0 0 2-2v-1a1 1 0 1 1 2 0v1a4 4 0 0 1-4 4z"/>',
-    clips: '<rect x="3" y="6" width="5" height="12" rx="1.3"/><rect x="9.5" y="6" width="5" height="12" rx="1.3"/><rect x="16" y="6" width="5" height="12" rx="1.3"/>',
+    grid: '<path d="M5 3.5h4A1.5 1.5 0 0 1 10.500 5v4A1.5 1.5 0 0 1 9 10.500H5A1.5 1.5 0 0 1 3.500 9V5A1.5 1.5 0 0 1 5 3.500zm.3 1.800v3.400h3.400V5.300zM15 3.500h4A1.5 1.5 0 0 1 20.500 5v4a1.5 1.5 0 0 1-1.500 1.500h-4A1.5 1.5 0 0 1 13.500 9V5A1.5 1.5 0 0 1 15 3.500zm.3 1.800v3.400h3.400V5.300zM5 13.500h4a1.500 1.500 0 0 1 1.500 1.500v4A1.500 1.500 0 0 1 9 20.500H5A1.500 1.500 0 0 1 3.500 19v-4A1.500 1.500 0 0 1 5 13.500zm.3 1.800v3.400h3.400v-3.400zm9.700-1.800h4a1.500 1.500 0 0 1 1.500 1.500v4a1.500 1.500 0 0 1-1.500 1.500h-4a1.500 1.500 0 0 1-1.500-1.500v-4a1.500 1.500 0 0 1 1.500-1.500zm.3 1.800v3.400h3.400v-3.400z" fill-rule="evenodd"/>',
+    zoomOut: '<path d="M10.500 3a7.500 7.500 0 0 1 5.900 12.100l4.300 4.200a1 1 0 0 1-1.400 1.400l-4.200-4.300A7.500 7.500 0 1 1 10.500 3zm0 2a5.500 5.500 0 1 0 0 11 5.500 5.500 0 0 0 0-11zM7.800 9.600h5.400a.9.900 0 0 1 0 1.800H7.800a.9.900 0 0 1 0-1.800z" fill-rule="evenodd"/>',
+    zoomIn: '<path d="M10.500 3a7.500 7.500 0 0 1 5.900 12.100l4.300 4.200a1 1 0 0 1-1.400 1.400l-4.200-4.300A7.500 7.500 0 1 1 10.500 3zm0 2a5.500 5.500 0 1 0 0 11 5.500 5.500 0 0 0 0-11zm0 2a.9.900 0 0 1 .9.900v1.700h1.800a.9.900 0 0 1 0 1.800h-1.800v1.800a.9.900 0 0 1-1.800 0v-1.800H7.800a.9.900 0 0 1 0-1.800h1.800V7.900a.9.900 0 0 1 .9-.9z" fill-rule="evenodd"/>',
     fit: '<path d="M4 9V6a2 2 0 0 1 2-2h3a1 1 0 1 1 0 2H6v3a1 1 0 1 1-2 0zm11-5h3a2 2 0 0 1 2 2v3a1 1 0 1 1-2 0V6h-3a1 1 0 1 1 0-2zM5 14a1 1 0 0 1 1 1v3h3a1 1 0 1 1 0 2H6a2 2 0 0 1-2-2v-3a1 1 0 0 1 1-1zm14 0a1 1 0 0 1 1 1v3a2 2 0 0 1-2 2h-3a1 1 0 1 1 0-2h3v-3a1 1 0 0 1 1-1z"/><rect x="8.5" y="9" width="7" height="6" rx="1"/>',
     full: '<path d="M4 9V6a2 2 0 0 1 2-2h3a1 1 0 1 1 0 2H6v3a1 1 0 1 1-2 0zm11-5h3a2 2 0 0 1 2 2v3a1 1 0 1 1-2 0V6h-3a1 1 0 1 1 0-2zM5 14a1 1 0 0 1 1 1v3h3a1 1 0 1 1 0 2H6a2 2 0 0 1-2-2v-3a1 1 0 0 1 1-1zm14 0a1 1 0 0 1 1 1v3a2 2 0 0 1-2 2h-3a1 1 0 1 1 0-2h3v-3a1 1 0 0 1 1-1z"/>',
-    info: '<path d="M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zm0 2a7 7 0 1 1 0 14 7 7 0 0 1 0-14zm0 2.6a1.2 1.2 0 1 0 0 2.4 1.2 1.2 0 0 0 0-2.4zM11 11.5a1 1 0 0 1 2 0V16a1 1 0 1 1-2 0z"/>',
-    chevron: '<path d="M6.3 9.3a1 1 0 0 1 1.4 0l4.3 4.3 4.3-4.3a1 1 0 1 1 1.4 1.4l-5 5a1 1 0 0 1-1.4 0l-5-5a1 1 0 0 1 0-1.4z"/>'
+    info: '<path d="M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zm0 2a7 7 0 1 1 0 14 7 7 0 0 1 0-14zm0 2.600a1.200 1.200 0 1 0 0 2.400 1.200 1.200 0 0 0 0-2.400zM11 11.500a1 1 0 0 1 2 0V16a1 1 0 1 1-2 0z"/>',
+    chevron: '<path d="M6.300 9.300a1 1 0 0 1 1.400 0l4.300 4.300 4.300-4.300a1 1 0 1 1 1.400 1.400l-5 5a1 1 0 0 1-1.400 0l-5-5a1 1 0 0 1 0-1.400z"/>'
 };
 
 function icon(name)
@@ -91,6 +99,7 @@ meta.name = 'viewport';
 meta.content = 'width=device-width, initial-scale=1, viewport-fit=cover';
 document.head.appendChild(meta);
 
+
 var root = document.createElement('div');
 root.className = 'tl-ui';
 root.innerHTML =
@@ -98,10 +107,14 @@ root.innerHTML =
         '<div class="tl-status" id="tl-status"><span class="tl-dots">Loading</span></div>' +
         '<button type="button" class="tl-big" id="tl-big" aria-label="Play" hidden>' + icon('play') + '</button>' +
     '</div>' +
+    '<div class="tl-wall" id="tl-wall" hidden><div class="tl-cards" id="tl-cards"></div></div>' +
     '<div class="tl-chrome tl-top">' +
         '<div class="tl-bar">' +
             '<button type="button" class="tl-btn tl-title" id="tl-title" aria-haspopup="true" aria-expanded="false" title="Samples">' +
                 '<span id="tl-name">tlRender</span>' + icon('chevron') + '</button>' +
+            button('tl-clips', 'grid', 'Clips (C)') +
+            button('tl-prev-clip', 'prevClip', 'Previous clip (Up)') +
+            button('tl-next-clip', 'nextClip', 'Next clip (Down)') +
             '<div class="tl-clip" id="tl-clip"></div>' +
             button('tl-info-btn', 'info', 'Information (I)') +
             button('tl-fit', 'fit', 'Fit the picture (Backspace)', 'tl-narrow-hide') +
@@ -113,23 +126,24 @@ root.innerHTML =
         '</div>' +
     '</div>' +
     '<div class="tl-chrome tl-bottom">' +
-        '<div class="tl-panel">' +
-            '<div class="tl-cards" id="tl-cards" hidden></div>' +
+        '<div class="tl-bar tl-bar-bottom">' +
             '<div class="tl-strip" id="tl-strip"><canvas></canvas><div class="tl-tip" id="tl-tip" hidden></div></div>' +
             '<div class="tl-row">' +
-                button('tl-prev-clip', 'prevClip', 'Previous clip (Up)') +
+                button('tl-start', 'start', 'Start (Home)') +
                 button('tl-prev-frame', 'prevFrame', 'Previous frame (Left)', 'tl-narrow-hide') +
                 button('tl-play', 'play', 'Play (Space)', 'tl-play') +
                 button('tl-next-frame', 'nextFrame', 'Next frame (Right)', 'tl-narrow-hide') +
-                button('tl-next-clip', 'nextClip', 'Next clip (Down)') +
-                '<div class="tl-time"><b id="tl-time">00:00:00:00</b><span id="tl-duration"></span></div>' +
+                button('tl-end', 'end', 'End (End)') +
+                '<button type="button" class="tl-btn tl-loop" id="tl-loop" title="Loop the clip (L)" aria-pressed="false">' +
+                    icon('loop') + '<span>Loop Clip</span></button>' +
                 '<div class="tl-spacer"></div>' +
-                button('tl-clips', 'clips', 'Clips (C)') +
-                button('tl-loop', 'loop', 'Loop (L)') +
                 '<div class="tl-volume">' +
                     button('tl-mute', 'volume', 'Mute (M)') +
                     '<input type="range" id="tl-volume" min="0" max="100" value="100" aria-label="Volume">' +
                 '</div>' +
+                button('tl-zoom-out', 'zoomOut', 'Zoom the timeline out', 'tl-narrow-hide') +
+                button('tl-zoom-in', 'zoomIn', 'Zoom the timeline in', 'tl-narrow-hide') +
+                '<div class="tl-time" id="tl-time">00:00:00:00</div>' +
             '</div>' +
         '</div>' +
     '</div>';
@@ -140,12 +154,13 @@ var el = {
     status: $('tl-status'), big: $('tl-big'), title: $('tl-title'),
     name: $('tl-name'), clip: $('tl-clip'), infoBtn: $('tl-info-btn'),
     fit: $('tl-fit'), full: $('tl-full'), menu: $('tl-menu'),
-    info: $('tl-info'), cards: $('tl-cards'), strip: $('tl-strip'),
-    tip: $('tl-tip'), prevClip: $('tl-prev-clip'),
-    prevFrame: $('tl-prev-frame'), play: $('tl-play'),
-    nextFrame: $('tl-next-frame'), nextClip: $('tl-next-clip'),
-    time: $('tl-time'), duration: $('tl-duration'), clips: $('tl-clips'),
-    loop: $('tl-loop'), mute: $('tl-mute'), volume: $('tl-volume')
+    info: $('tl-info'), wall: $('tl-wall'), cards: $('tl-cards'),
+    strip: $('tl-strip'), tip: $('tl-tip'), clips: $('tl-clips'),
+    prevClip: $('tl-prev-clip'), nextClip: $('tl-next-clip'),
+    start: $('tl-start'), prevFrame: $('tl-prev-frame'), play: $('tl-play'),
+    nextFrame: $('tl-next-frame'), end: $('tl-end'), loop: $('tl-loop'),
+    mute: $('tl-mute'), volume: $('tl-volume'), zoomOut: $('tl-zoom-out'),
+    zoomIn: $('tl-zoom-in'), time: $('tl-time')
 };
 var stripCanvas = el.strip.querySelector('canvas');
 
@@ -158,25 +173,20 @@ var state = {
     played: false,
     volume: 1,
     mute: false,
-    loop: 0,
     cache: [],
     current: -1,
     speed: 0,
     dropped: 0,
-    cardsShown: true,
-    hover: null,
-    scrubbing: false
+    hover: -1,
+    scrubbing: false,
+    // The clip that loops, when one does.
+    loopClip: false,
+    // How far the strip is zoomed, a doubling a level, the time at its
+    // left edge, and whether it keeps the playhead in it while playing.
+    level: 0,
+    viewStart: 0,
+    following: true
 };
-// The cards are shown unless they were put away, or the window is too
-// short for them and the picture both, a phone on its side.
-state.cardsShown = window.innerHeight >= 460;
-try {
-    var stored = localStorage.getItem('tlClips');
-    if (null !== stored)
-    {
-        state.cardsShown = '0' !== stored;
-    }
-} catch (e) {}
 
 function call(name)
 {
@@ -276,138 +286,374 @@ function draw()
     {
         setCurrent(current);
     }
+    followPlayhead();
     drawStrip();
 }
 
-// The strip's blocks do not change while the timeline and the size
-// stay the same, so they are drawn once in each of their colors, and
-// a frame only copies the parts it wants: all of the plain ones, the
-// lighter ones where frames have been read ahead, and the accented
-// ones up to the playhead.
-var stripLayers = null;
+//
+// Pictures: the frame at a time, so many pixels high, asked of the
+// application once and kept. A picture not arrived by the time nothing
+// wants it is let go.
+//
 
-function stripLayer(w, h, dpr, style)
+var thumbs = {};
+var thumbIds = {};
+var thumbNextId = 1;
+var thumbStamp = 0;
+var THUMBS_MAX = 600;
+
+function thumbKey(frame, height) { return frame + '@' + height; }
+
+function thumbGet(frame, height)
 {
-    var canvas = document.createElement('canvas');
-    canvas.width = w;
-    canvas.height = h;
-    var c = canvas.getContext('2d');
-    var duration = state.info.duration;
-    var blockH = Math.round(10 * dpr);
-    var y = Math.round((h - blockH) / 2);
-    var gap = state.clips.length > 1 ? Math.max(1, Math.round(dpr)) : 0;
-    var radius = Math.min(3 * dpr, blockH / 2);
-    c.fillStyle = style;
-    c.beginPath();
+    var key = thumbKey(frame, height);
+    var entry = thumbs[key];
+    if (!entry)
+    {
+        entry = thumbs[key] = { key: key, canvas: null, id: thumbNextId++, stamp: 0 };
+        thumbIds[entry.id] = entry;
+        call('tlThumbnail', entry.id, (frame + .1) / state.info.rate, height);
+    }
+    entry.stamp = ++thumbStamp;
+    return entry;
+}
+
+function thumbDrop(entry)
+{
+    if (entry && !entry.canvas && thumbs[entry.key] === entry)
+    {
+        call('tlThumbnailCancel', entry.id);
+        delete thumbIds[entry.id];
+        delete thumbs[entry.key];
+    }
+}
+
+function thumbTrim()
+{
+    var keys = Object.keys(thumbs);
+    if (keys.length > THUMBS_MAX)
+    {
+        keys.sort(function(a, b) { return thumbs[a].stamp - thumbs[b].stamp; });
+        for (var i = 0; i < keys.length - THUMBS_MAX; ++i)
+        {
+            if (thumbs[keys[i]].canvas)
+            {
+                delete thumbs[keys[i]];
+            }
+        }
+    }
+}
+
+// A picture into a box, filling it: what does not fit is cut off
+// either side, not squeezed.
+function drawCover(c, image, x, y, w, h)
+{
+    var scale = Math.max(w / image.width, h / image.height);
+    var sw = Math.min(image.width, w / scale);
+    var sh = Math.min(image.height, h / scale);
+    c.drawImage(
+        image,
+        (image.width - sw) / 2, (image.height - sh) / 2, sw, sh,
+        x, y, w, h);
+}
+
+//
+// The timeline, as a strip: a block a clip, as wide as the clip is
+// long, with its picture in it when it is wide enough for one and a
+// frame after another when it is wider. Zoomed, by the buttons, a
+// doubling at a step, it shows part of the timeline, and turns a page
+// when the playhead runs off the end of it.
+//
+
+var RAIL = 7;
+var PICTURE_MIN = 18;
+var NAME_MIN = 44;
+var FRAME_MAX = 16;
+var strip = null;
+var stripLast = null;
+
+function stripVisible()
+{
+    return state.info.duration / Math.pow(2, state.level);
+}
+
+function stripMaxLevel()
+{
+    var most = state.info.duration * state.info.rate * FRAME_MAX /
+        Math.max(1, el.strip.clientWidth);
+    return most > 1 ? Math.ceil(Math.log(most) / Math.LN2) : 0;
+}
+
+function stripClamp()
+{
+    state.viewStart = Math.max(
+        0, Math.min(state.info.duration - stripVisible(), state.viewStart));
+}
+
+function stripX(seconds)
+{
+    return (seconds - state.viewStart) / stripVisible() * el.strip.clientWidth;
+}
+
+function stripZoom(by)
+{
+    var level = Math.max(0, Math.min(stripMaxLevel(), state.level + by));
+    if (level === state.level)
+    {
+        return;
+    }
+    // About the playhead, which stays where it is in the strip, or
+    // comes to the middle when it is not in it.
+    var at = (state.time - state.viewStart) / stripVisible();
+    if (at < 0 || at > 1)
+    {
+        at = .5;
+    }
+    state.level = level;
+    state.viewStart = state.time - at * stripVisible();
+    state.following = true;
+    stripClamp();
+    strip = null;
+    invalidate();
+    wake();
+}
+
+function followPlayhead()
+{
+    if (!state.playback || state.scrubbing || 0 === state.level)
+    {
+        return;
+    }
+    var visible = stripVisible();
+    var inView = state.time >= state.viewStart &&
+        state.time <= state.viewStart + visible;
+    if (!state.following)
+    {
+        // Moved away by hand: left alone until the playhead comes back.
+        state.following = inView;
+    }
+    else if (!inView)
+    {
+        state.viewStart = state.time - visible * .05;
+        stripClamp();
+        strip = null;
+    }
+}
+
+// Where the blocks and their pictures are, worked out when the
+// timeline, the size or the zoom changes.
+function stripLayout()
+{
+    var dpr = Math.min(2, window.devicePixelRatio || 1);
+    var width = el.strip.clientWidth;
+    var height = el.strip.clientHeight;
+    var blockH = height - RAIL;
+    var aspect = state.info.aspect > 0 ? state.info.aspect : 16 / 9;
+    var tileW = blockH * aspect;
+    var thumbH = Math.max(16, Math.round(blockH * dpr));
+    var out = {
+        dpr: dpr, width: width, height: height, blockH: blockH, thumbH: thumbH,
+        blocks: [], tiles: [], base: null, baseDirty: true
+    };
+    var wanted = {};
     for (var i = 0; i < state.clips.length; ++i)
     {
         var clip = state.clips[i];
-        var x0 = Math.round(clip.start / duration * w);
-        var x1 = Math.round((clip.start + clip.duration) / duration * w) - gap;
-        if (x1 - x0 < 1)
+        var x0 = stripX(clip.start);
+        var x1 = stripX(clip.start + clip.duration);
+        if (x1 <= 0 || x0 >= width)
         {
-            x1 = x0 + 1;
+            continue;
         }
-        if (c.roundRect)
+        out.blocks.push({ index: i, x0: x0, x1: x1 });
+        var w = x1 - x0;
+        if (w < PICTURE_MIN)
         {
-            c.roundRect(x0, y, x1 - x0, blockH, Math.min(radius, (x1 - x0) / 2));
+            continue;
         }
-        else
+        var count = Math.max(1, Math.round(w / tileW));
+        for (var k = 0; k < count; ++k)
         {
-            c.rect(x0, y, x1 - x0, blockH);
+            var t0 = x0 + w * k / count;
+            var t1 = x0 + w * (k + 1) / count;
+            if (t1 <= 0 || t0 >= width)
+            {
+                continue;
+            }
+            var frame = Math.floor(
+                (clip.start + clip.duration * (k + .5) / count) * state.info.rate);
+            var entry = thumbGet(frame, thumbH);
+            wanted[entry.key] = true;
+            out.tiles.push({ x0: t0, x1: t1, entry: entry });
         }
     }
-    c.fill();
-    return canvas;
+    // What the last layout asked for and this one does not want.
+    if (stripLast)
+    {
+        stripLast.tiles.forEach(function(tile) {
+            if (!wanted[tile.entry.key])
+            {
+                thumbDrop(tile.entry);
+            }
+        });
+    }
+    stripLast = out;
+    thumbTrim();
+    return out;
 }
 
-function stripSize()
+function drawStripBase(s)
 {
-    var dpr = Math.min(3, window.devicePixelRatio || 1);
-    return {
-        dpr: dpr,
-        w: Math.max(1, Math.round(el.strip.clientWidth * dpr)),
-        h: Math.max(1, Math.round(el.strip.clientHeight * dpr))
-    };
+    var dpr = s.dpr;
+    var base = s.base;
+    if (!base)
+    {
+        base = s.base = document.createElement('canvas');
+        base.width = Math.max(1, Math.round(s.width * dpr));
+        base.height = Math.max(1, Math.round(s.height * dpr));
+    }
+    var c = base.getContext('2d');
+    c.setTransform(dpr, 0, 0, dpr, 0, 0);
+    c.clearRect(0, 0, s.width, s.height);
+    c.fillStyle = 'rgba(255, 255, 255, .08)';
+    c.fillRect(0, 0, s.width, RAIL - 2);
+    var gap = state.clips.length > 1 ? 1 : 0;
+    s.blocks.forEach(function(block) {
+        c.fillStyle = block.index % 2 ?
+            'rgba(255, 255, 255, .15)' : 'rgba(255, 255, 255, .21)';
+        c.fillRect(block.x0, RAIL, Math.max(1, block.x1 - block.x0 - gap), s.blockH);
+    });
+    s.tiles.forEach(function(tile) {
+        if (tile.entry.canvas)
+        {
+            drawCover(
+                c, tile.entry.canvas,
+                tile.x0, RAIL, Math.max(1, tile.x1 - tile.x0), s.blockH);
+        }
+    });
+    if (state.clips.length > 1)
+    {
+        // The cuts, and the names over the pictures.
+        c.fillStyle = '#000';
+        s.blocks.forEach(function(block) {
+            c.fillRect(block.x1 - 1, RAIL, 1, s.blockH);
+        });
+        c.font = '600 10px system-ui, -apple-system, "Segoe UI", Roboto, sans-serif';
+        c.textBaseline = 'top';
+        s.blocks.forEach(function(block) {
+            var w = block.x1 - block.x0;
+            if (w < NAME_MIN)
+            {
+                return;
+            }
+            c.save();
+            c.beginPath();
+            c.rect(block.x0, RAIL, w - 3, s.blockH);
+            c.clip();
+            c.shadowColor = '#000';
+            c.shadowBlur = 2;
+            c.fillStyle = '#fff';
+            var x = Math.max(block.x0, 0) + 4;
+            c.fillText(state.clips[block.index].name, x, RAIL + 3);
+            c.fillText(state.clips[block.index].name, x, RAIL + 3);
+            c.restore();
+        });
+    }
+    s.baseDirty = false;
 }
 
 function drawStrip()
 {
-    var duration = state.info.duration;
-    if (!(duration > 0))
+    if (!(state.info.duration > 0) || el.strip.clientWidth < 1)
     {
         return;
     }
-    var size = stripLayers ? stripLayers.size : stripSize();
-    var w = size.w;
-    var h = size.h;
-    var dpr = size.dpr;
-    if (!stripLayers)
+    if (!strip)
     {
-        stripCanvas.width = w;
-        stripCanvas.height = h;
-        var accent = getComputedStyle(root).getPropertyValue('--tl-accent') || '#f2a549';
-        stripLayers = {
-            size: size,
-            plain: stripLayer(w, h, dpr, 'rgba(255, 255, 255, 0.2)'),
-            read: stripLayer(w, h, dpr, 'rgba(255, 255, 255, 0.34)'),
-            played: stripLayer(w, h, dpr, accent)
-        };
+        strip = stripLayout();
+        stripCanvas.width = Math.max(1, Math.round(strip.width * strip.dpr));
+        stripCanvas.height = Math.max(1, Math.round(strip.height * strip.dpr));
+        el.zoomOut.disabled = 0 === state.level;
+        el.zoomIn.disabled = state.level >= stripMaxLevel();
+    }
+    var s = strip;
+    if (s.baseDirty)
+    {
+        drawStripBase(s);
     }
     var c = stripCanvas.getContext('2d');
-    c.clearRect(0, 0, w, h);
-    c.drawImage(stripLayers.plain, 0, 0);
-    for (var i = 0; i + 1 < state.cache.length; i += 2)
-    {
-        var x0 = Math.floor(state.cache[i] / duration * w);
-        var x1 = Math.ceil(state.cache[i + 1] / duration * w);
-        if (x1 > x0)
+    c.setTransform(1, 0, 0, 1, 0, 0);
+    c.clearRect(0, 0, stripCanvas.width, stripCanvas.height);
+    c.drawImage(s.base, 0, 0);
+    c.setTransform(s.dpr, 0, 0, s.dpr, 0, 0);
+
+    var many = state.clips.length > 1;
+    s.blocks.forEach(function(block) {
+        var w = Math.max(1, block.x1 - block.x0 - (many ? 1 : 0));
+        if (block.index === state.hover && !state.scrubbing)
         {
-            c.clearRect(x0, 0, x1 - x0, h);
-            c.drawImage(stripLayers.read, x0, 0, x1 - x0, h, x0, 0, x1 - x0, h);
+            c.fillStyle = 'rgba(255, 255, 255, .14)';
+            c.fillRect(block.x0, RAIL, w, s.blockH);
         }
-    }
-    var headX = Math.max(0, Math.min(w, state.time / duration * w));
-    var playedW = Math.round(headX);
-    if (playedW > 0)
-    {
-        c.clearRect(0, 0, playedW, h);
-        c.drawImage(stripLayers.played, 0, 0, playedW, h, 0, 0, playedW, h);
-    }
+        if (block.index === state.current && many)
+        {
+            c.strokeStyle = ACCENT;
+            c.lineWidth = 2;
+            c.strokeRect(
+                block.x0 + 1, RAIL + 1,
+                Math.max(1, w - 2), s.blockH - 2);
+        }
+    });
 
-    if (state.hover && state.hover.clip >= 0 && !state.scrubbing)
+    // The playhead: a line down the strip, with its head in the rail.
+    var x = stripX(state.time);
+    if (x >= -6 && x <= s.width + 6)
     {
-        var clip = state.clips[state.hover.clip];
-        var blockH = Math.round(10 * dpr);
-        c.fillStyle = 'rgba(255, 255, 255, 0.22)';
-        c.fillRect(
-            Math.round(clip.start / duration * w),
-            Math.round((h - blockH) / 2),
-            Math.max(1, Math.round(clip.duration / duration * w) - 1),
-            blockH);
+        x = Math.max(1, Math.min(s.width - 1, x));
+        c.fillStyle = 'rgba(0, 0, 0, .6)';
+        c.fillRect(x - 2, RAIL, 4, s.blockH);
+        c.fillStyle = PLAYHEAD;
+        c.fillRect(x - 1, 0, 2, s.height);
+        c.beginPath();
+        c.moveTo(x - 5, 0);
+        c.lineTo(x + 5, 0);
+        c.lineTo(x, RAIL + 1);
+        c.closePath();
+        c.fill();
     }
-
-    // The playhead.
-    var headW = Math.max(2, Math.round(2 * dpr));
-    c.fillStyle = '#fff';
-    c.fillRect(Math.round(headX - headW / 2), Math.round(2 * dpr), headW, h - Math.round(4 * dpr));
-    c.beginPath();
-    c.arc(headX, h / 2, 5 * dpr, 0, Math.PI * 2);
-    c.fill();
 }
 
 //
-// The clips.
+// The clips, as a grid of cards over the picture: a press goes to the
+// clip and puts the grid away.
 //
 
 var cards = [];
 var observer = null;
-var lastCardsTouch = -1e9;
+var WALL_THUMB = 120;
 
-function thumbnailHeight()
+function cardFrame(clip)
 {
-    var h = parseFloat(getComputedStyle(root).getPropertyValue('--tl-card-h')) || 64;
-    return Math.round(h * Math.min(2, window.devicePixelRatio || 1));
+    // A little way in, rather than the first frame: a clip that fades
+    // up starts on black.
+    return Math.floor(
+        (clip.start + Math.min(1, clip.duration / 2)) * state.info.rate);
+}
+
+function cardPaint(card)
+{
+    var image = card.entry && card.entry.canvas;
+    if (image && !card.has)
+    {
+        card.has = true;
+        card.canvas.width = image.width;
+        card.canvas.height = image.height;
+        card.canvas.getContext('2d').drawImage(image, 0, 0);
+        if (observer)
+        {
+            observer.unobserve(card.el);
+        }
+    }
 }
 
 function buildCards()
@@ -420,19 +666,17 @@ function buildCards()
         observer = null;
     }
     var many = state.clips.length > 1;
-    el.cards.hidden = !many || !state.cardsShown;
     el.clips.hidden = !many;
     el.prevClip.hidden = !many;
     el.nextClip.hidden = !many;
-    el.clips.setAttribute('aria-pressed', state.cardsShown ? 'true' : 'false');
+    el.loop.hidden = !many;
     if (!many)
     {
         return;
     }
-    var cardH = parseFloat(getComputedStyle(root).getPropertyValue('--tl-card-h')) || 64;
     var aspect = state.info.aspect > 0 ? state.info.aspect : 16 / 9;
-    el.cards.style.setProperty(
-        '--tl-card-w', Math.round(Math.max(72, Math.min(190, cardH * aspect))) + 'px');
+    el.cards.style.setProperty('--tl-aspect', String(aspect));
+    var height = Math.round(WALL_THUMB * Math.min(2, window.devicePixelRatio || 1));
     if (window.IntersectionObserver)
     {
         // A card's picture is asked for as it comes into view, and let
@@ -444,18 +688,18 @@ function buildCards()
                 {
                     return;
                 }
-                if (entry.isIntersecting && !card.asked)
+                if (entry.isIntersecting)
                 {
-                    card.asked = true;
-                    call('tlThumbnail', card.index, thumbnailHeight());
+                    card.entry = thumbGet(cardFrame(state.clips[card.index]), height);
+                    cardPaint(card);
                 }
-                else if (!entry.isIntersecting && card.asked)
+                else if (card.entry)
                 {
-                    card.asked = false;
-                    call('tlThumbnailCancel', card.index);
+                    thumbDrop(card.entry);
+                    card.entry = null;
                 }
             });
-        }, { root: el.cards, rootMargin: '0px 240px' });
+        }, { root: el.wall, rootMargin: '200px 0px' });
     }
     var fragment = document.createDocumentFragment();
     state.clips.forEach(function(clip, i) {
@@ -470,15 +714,15 @@ function buildCards()
             '<span class="tl-card-text"><b>' + (i + 1) + '</b><span>' +
             escapeHtml(name) + '</span><i>' + lengthLabel(clip.duration) + '</i></span>';
         b.addEventListener('click', function() {
-            call('tlSeek', clip.start);
-            b.blur();
+            seekTo(clip.start);
+            setWall(false);
         });
         fragment.appendChild(b);
         cards.push({
             index: i,
             el: b,
             canvas: b.querySelector('canvas'),
-            asked: false,
+            entry: null,
             has: false
         });
         if (observer)
@@ -489,47 +733,26 @@ function buildCards()
     el.cards.appendChild(fragment);
 }
 
-function centerCard(index, smooth)
+function setWall(value)
 {
-    if (index >= 0 && cards[index] && !el.cards.hidden)
-    {
-        var card = cards[index].el;
-        el.cards.scrollTo({
-            left: card.offsetLeft - (el.cards.clientWidth - card.offsetWidth) / 2,
-            behavior: smooth ? 'smooth' : 'auto'
-        });
-    }
-}
-
-// Bring the current card into view, and leave the cards alone when it
-// already is: while playing they turn like a page, the current card
-// first, and otherwise it is put in the middle.
-function followCard(index, playing)
-{
-    if (index < 0 || !cards[index] || el.cards.hidden)
+    value = value && state.clips.length > 1;
+    if (value === !el.wall.hidden)
     {
         return;
     }
-    var card = cards[index].el;
-    // Where the card is along the row, from the first card.
-    var left = card.offsetLeft - cards[0].el.offsetLeft;
-    var view = el.cards.scrollLeft;
-    if (left >= view - 1 &&
-        left + card.offsetWidth <= view + el.cards.clientWidth + 1)
+    el.wall.hidden = !value;
+    el.clips.setAttribute('aria-pressed', value ? 'true' : 'false');
+    if (value)
     {
-        return;
+        // Between the bars, with the clip that is playing in view.
+        el.wall.style.paddingTop = root.querySelector('.tl-top .tl-bar').offsetHeight + 'px';
+        el.wall.style.paddingBottom = root.querySelector('.tl-bar-bottom').offsetHeight + 'px';
+        if (state.current >= 0 && cards[state.current])
+        {
+            cards[state.current].el.scrollIntoView({ block: 'center' });
+        }
     }
-    if (playing)
-    {
-        // Turned when it is the next page; anywhere further -- the
-        // controls were away for a while -- is gone to at once.
-        var near = Math.abs(left - view) <= el.cards.clientWidth * 1.5;
-        el.cards.scrollTo({ left: left, behavior: near ? 'smooth' : 'auto' });
-    }
-    else
-    {
-        centerCard(index, false);
-    }
+    wake();
 }
 
 function setCurrent(index)
@@ -539,12 +762,12 @@ function setCurrent(index)
         cards[state.current].el.removeAttribute('aria-current');
     }
     state.current = index;
-    var many = state.clips.length > 1;
-    if (index >= 0 && many)
+    if (index >= 0 && state.clips.length > 1)
     {
         var clip = state.clips[index];
-        el.clip.innerHTML = '<b>' + escapeHtml(clip.name) + '</b> &nbsp;' +
-            (index + 1) + ' of ' + state.clips.length;
+        el.clip.innerHTML = '<b>Clip ' + (index + 1) + '</b><span>' +
+            escapeHtml(clip.name) + '</span><small>' + (index + 1) + ' of ' +
+            state.clips.length + '</small>';
     }
     else
     {
@@ -553,41 +776,52 @@ function setCurrent(index)
     if (index >= 0 && cards[index])
     {
         cards[index].el.setAttribute('aria-current', 'true');
-        // The cards follow the playhead, unless they were just moved
-        // by hand.
-        if (performance.now() - lastCardsTouch > 4000)
-        {
-            followCard(index, state.playback);
-        }
     }
 }
 
-['pointerdown', 'wheel', 'touchstart'].forEach(function(type) {
-    el.cards.addEventListener(type, function() {
-        lastCardsTouch = performance.now();
-    }, { passive: true });
-});
-// A wheel that only goes up and down still moves along the cards.
-el.cards.addEventListener('wheel', function(event) {
-    if (Math.abs(event.deltaY) > Math.abs(event.deltaX))
-    {
-        el.cards.scrollLeft += event.deltaY;
-        event.preventDefault();
-    }
-}, { passive: false });
-
 //
-// The strip.
+// Going to a time. The clip that loops, when one does, is the clip
+// the time is in.
 //
 
-function stripTime(event)
+var loopIndex = -1;
+
+function applyLoop(index)
 {
-    var rect = el.strip.getBoundingClientRect();
-    var x = Math.max(0, Math.min(rect.width, event.clientX - rect.left));
-    return {
-        x: x,
-        seconds: rect.width > 0 ? x / rect.width * state.info.duration : 0
-    };
+    if (state.loopClip && state.clips.length > 1 && index >= 0)
+    {
+        if (index !== loopIndex)
+        {
+            loopIndex = index;
+            var clip = state.clips[index];
+            call('tlSetInOut', clip.start, clip.start + clip.duration);
+        }
+    }
+    else if (loopIndex >= 0)
+    {
+        loopIndex = -1;
+        call('tlSetInOut', 0, 0);
+    }
+}
+
+function setLoopClip(value)
+{
+    state.loopClip = value;
+    el.loop.setAttribute('aria-pressed', value ? 'true' : 'false');
+    applyLoop(clipAt(state.time));
+}
+
+function seekTo(seconds)
+{
+    if (state.loopClip)
+    {
+        var index = clipAt(seconds);
+        if (index >= 0)
+        {
+            applyLoop(index);
+        }
+    }
+    call('tlSeek', seconds);
 }
 
 var seekPending = null;
@@ -599,10 +833,25 @@ function seekSoon(seconds)
         requestAnimationFrame(function() {
             var value = seekPending;
             seekPending = null;
-            call('tlSeek', value);
+            seekTo(value);
         });
     }
     seekPending = seconds;
+}
+
+//
+// Scrubbing along the strip.
+//
+
+function stripTime(event)
+{
+    var rect = el.strip.getBoundingClientRect();
+    var x = Math.max(0, Math.min(rect.width, event.clientX - rect.left));
+    return {
+        x: x,
+        seconds: rect.width > 0 ?
+            state.viewStart + x / rect.width * stripVisible() : 0
+    };
 }
 
 function showTip(event)
@@ -613,7 +862,7 @@ function showTip(event)
     }
     var at = stripTime(event);
     var clip = clipAt(at.seconds);
-    state.hover = { clip: clip };
+    state.hover = clip;
     var text = timecode(state.info.start + at.seconds);
     if (clip >= 0 && state.clips.length > 1)
     {
@@ -629,7 +878,7 @@ function showTip(event)
 
 function hideTip()
 {
-    state.hover = null;
+    state.hover = -1;
     el.tip.hidden = true;
     invalidate();
 }
@@ -691,11 +940,114 @@ el.strip.addEventListener('pointerleave', function() {
         hideTip();
     }
 });
+// Zoomed, a wheel or two fingers move along it, and a double press
+// shows the whole of it again.
+el.strip.addEventListener('wheel', function(event) {
+    if (state.open && state.level > 0)
+    {
+        var delta = Math.abs(event.deltaX) > Math.abs(event.deltaY) ?
+            event.deltaX : event.deltaY;
+        state.viewStart += delta / Math.max(1, el.strip.clientWidth) * stripVisible();
+        state.following = false;
+        stripClamp();
+        strip = null;
+        invalidate();
+        event.preventDefault();
+    }
+}, { passive: false });
+el.strip.addEventListener('dblclick', function() {
+    if (state.open && state.level > 0)
+    {
+        state.level = 0;
+        state.viewStart = 0;
+        state.following = true;
+        strip = null;
+        invalidate();
+    }
+});
 window.addEventListener('resize', function() {
-    stripLayers = null;
-    centerCard(state.current, false);
+    if (state.open)
+    {
+        state.level = Math.min(state.level, stripMaxLevel());
+        stripClamp();
+    }
+    strip = null;
     invalidate();
 });
+
+//
+// The picture. A drag across it steps through the frames, so many
+// pixels a frame, around the end and on from the start, as DJV's
+// viewport does; the application has the middle button, which moves
+// the picture, and the wheel, which zooms it.
+//
+
+var SHUTTLE_SCALE = .05;
+var shuttle = null;
+
+function shuttleEnd()
+{
+    shuttle = null;
+}
+
+document.addEventListener('pointerdown', function(event) {
+    shuttle = null;
+    if (state.open && event.isPrimary && 0 === event.button &&
+        'CANVAS' === event.target.tagName && !root.contains(event.target))
+    {
+        shuttle = {
+            id: event.pointerId,
+            x: event.clientX,
+            y: event.clientY,
+            from: null
+        };
+    }
+}, true);
+document.addEventListener('pointermove', function(event) {
+    if (!shuttle || event.pointerId !== shuttle.id)
+    {
+        return;
+    }
+    if ('mouse' === event.pointerType && !(event.buttons & 1))
+    {
+        // Let go of somewhere this did not see.
+        shuttleEnd();
+        return;
+    }
+    var dx = event.clientX - shuttle.x;
+    var dy = event.clientY - shuttle.y;
+    if (null === shuttle.from)
+    {
+        if (Math.abs(dx) < 4 && Math.abs(dy) < 4)
+        {
+            return;
+        }
+        if (Math.abs(dy) > Math.abs(dx))
+        {
+            // Up or down is not along the timeline.
+            shuttleEnd();
+            return;
+        }
+        // The picture is left stopped on its frame, as the desktop's
+        // is.
+        shuttle.from = state.time;
+        if (state.playback)
+        {
+            call('tlPlayback', 0);
+        }
+    }
+    var rate = state.info.rate;
+    var frames = Math.round(dx * (window.devicePixelRatio || 1) * SHUTTLE_SCALE);
+    var count = Math.max(1, Math.round(state.info.duration * rate));
+    var frame = (Math.round(shuttle.from * rate) + frames) % count;
+    if (frame < 0)
+    {
+        frame += count;
+    }
+    seekSoon(frame / rate);
+}, true);
+document.addEventListener('pointerup', shuttleEnd, true);
+document.addEventListener('pointercancel', shuttleEnd, true);
 
 //
 // The buttons.
@@ -735,31 +1087,27 @@ function gotoClip(step)
         }
         index = step > 0 ? index : index - 1;
     }
-    else if (step < 0 && state.time - state.clips[index].start > 1)
-    {
-        // Back goes to the start of this clip first, when well into it.
-    }
     else
     {
         index += step;
     }
     index = Math.max(0, Math.min(state.clips.length - 1, index));
-    lastCardsTouch = 0;
-    call('tlSeek', state.clips[index].start);
+    seekTo(state.clips[index].start);
 }
 
-function setCardsShown(value)
+// The start and the end of what plays: the clip's while it loops, the
+// timeline's otherwise.
+function gotoEnd(end)
 {
-    state.cardsShown = value;
-    try {
-        localStorage.setItem('tlClips', value ? '1' : '0');
-    } catch (e) {}
-    el.cards.hidden = !value || state.clips.length < 2;
-    el.clips.setAttribute('aria-pressed', value ? 'true' : 'false');
-    if (value)
+    var first = 0;
+    var last = state.info ? state.info.duration : 0;
+    if (loopIndex >= 0)
     {
-        centerCard(state.current, false);
+        first = state.clips[loopIndex].start;
+        last = first + state.clips[loopIndex].duration;
     }
+    var rate = state.info ? state.info.rate : 24;
+    call('tlSeek', end ? Math.max(first, last - 1 / rate) : first);
 }
 
 function fullScreen()
@@ -792,12 +1140,16 @@ if (!(document.documentElement.requestFullscreen ||
 
 clicked(el.play, play);
 clicked(el.big, function() { call('tlPlayback', 1); });
+clicked(el.start, function() { gotoEnd(false); });
+clicked(el.end, function() { gotoEnd(true); });
 clicked(el.prevClip, function() { gotoClip(-1); });
 clicked(el.nextClip, function() { gotoClip(1); });
 clicked(el.prevFrame, function() { call('tlStep', -1); });
 clicked(el.nextFrame, function() { call('tlStep', 1); });
-clicked(el.clips, function() { setCardsShown(!state.cardsShown); });
-clicked(el.loop, function() { call('tlSetLoop', 0 === state.loop ? 1 : 0); });
+clicked(el.clips, function() { setWall(el.wall.hidden); });
+clicked(el.loop, function() { setLoopClip(!state.loopClip); });
+clicked(el.zoomOut, function() { stripZoom(-1); });
+clicked(el.zoomIn, function() { stripZoom(1); });
 clicked(el.mute, function() { call('tlSetMute', state.mute ? 0 : 1); });
 clicked(el.fit, function() { call('tlFrameView'); });
 clicked(el.full, fullScreen);
@@ -927,8 +1279,9 @@ function drawInfo()
     el.info.innerHTML = '<dl>' + rows.join('') + '</dl>' + copyright +
         '<p>Decoded by the browser with WebCodecs and drawn by ' +
         '<a href="https://github.com/grizzlypeak3d/tlRender" target="_blank" ' +
-        'rel="noopener" style="color:inherit">tlRender</a>. Drag the picture to ' +
-        'move it and scroll to zoom.</p>';
+        'rel="noopener" style="color:inherit">tlRender</a>. Drag across the picture ' +
+        'to step through the frames; the middle button moves it and the wheel ' +
+        'zooms.</p>';
 }
 
 clicked(el.title, function() { setPopup('menu'); });
@@ -943,9 +1296,9 @@ document.addEventListener('pointerdown', function(event) {
 }, true);
 
 //
-// Fading. The controls are shown by any movement, press or key, and go
+// Fading. The bars are shown by any movement, press or key, and go
 // after a few quiet seconds of playing -- not while stopped, nor while
-// the pointer is on them or a menu is open.
+// the pointer is on them or a menu or the clips are open.
 //
 
 var idleTimer = 0;
@@ -954,7 +1307,7 @@ var overChrome = false;
 function sleep()
 {
     if (state.open && state.playback && !overChrome && !state.scrubbing &&
-        el.menu.hidden)
+        el.menu.hidden && el.wall.hidden)
     {
         root.classList.add('tl-idle');
         document.body.classList.add('tl-hide-cursor');
@@ -977,7 +1330,7 @@ function wake()
 function isIdle() { return root.classList.contains('tl-idle'); }
 
 Array.prototype.forEach.call(
-    root.querySelectorAll('.tl-bar, .tl-panel, .tl-menu, .tl-info'),
+    root.querySelectorAll('.tl-bar, .tl-menu, .tl-info'),
     function(element) {
         element.addEventListener('pointerenter', function(event) {
             overChrome = 'mouse' === event.pointerType;
@@ -994,7 +1347,7 @@ document.addEventListener('pointermove', function(event) {
     }
 }, true);
 document.addEventListener('pointerdown', function(event) {
-    // A touch on the picture shows the controls, and another puts them
+    // A touch on the picture shows the bars, and another puts them
     // away again.
     if ('touch' === event.pointerType && !root.contains(event.target) &&
         !isIdle() && state.playback)
@@ -1040,19 +1393,19 @@ document.addEventListener('keydown', function(event) {
     case 'ArrowRight': event.shiftKey ? gotoClip(1) : call('tlStep', 1); break;
     case 'ArrowUp': gotoClip(-1); break;
     case 'ArrowDown': gotoClip(1); break;
-    case 'Home': call('tlSeek', 0); break;
-    case 'End': call('tlSeek', state.info ? state.info.duration : 0); break;
+    case 'Home': gotoEnd(false); break;
+    case 'End': gotoEnd(true); break;
     case 'f':
     case 'F': fullScreen(); break;
     case 'm':
     case 'M': call('tlSetMute', state.mute ? 0 : 1); break;
     case 'l':
-    case 'L': call('tlSetLoop', 0 === state.loop ? 1 : 0); break;
+    case 'L': setLoopClip(!state.loopClip); break;
     case 'c':
-    case 'C': setCardsShown(!state.cardsShown); break;
+    case 'C': setWall(el.wall.hidden); break;
     case 'i':
     case 'I': setPopup('info'); break;
-    case 'Escape': setPopup(null); break;
+    case 'Escape': setPopup(null); setWall(false); break;
     default: handled = false; break;
     }
     if (handled)
@@ -1080,6 +1433,8 @@ globalThis.tlUI = {
         state.clips = info.clips && info.clips.length ? info.clips :
             [{ name: info.name, start: 0, duration: info.duration, continued: false }];
         state.current = -1;
+        state.level = 0;
+        state.viewStart = 0;
         el.status.hidden = true;
         el.big.hidden = state.played;
         // A sample goes by its name in the menu, which for the library's
@@ -1087,8 +1442,7 @@ globalThis.tlUI = {
         var sample = currentSample();
         el.name.textContent = sample ? sample.name : info.name;
         document.title = el.name.textContent;
-        el.duration.textContent = ' / ' + timecode(info.duration);
-        stripLayers = null;
+        strip = null;
         buildCards();
         invalidate();
         wake();
@@ -1112,6 +1466,7 @@ globalThis.tlUI = {
         {
             state.played = true;
             el.big.hidden = true;
+            state.following = true;
         }
         el.play.innerHTML = icon(value ? 'pause' : 'play');
         var label = value ? 'Stop (Space)' : 'Play (Space)';
@@ -1131,14 +1486,12 @@ globalThis.tlUI = {
         el.mute.setAttribute('aria-pressed', value ? 'true' : 'false');
     },
 
-    loop: function(value) {
-        state.loop = value;
-        el.loop.setAttribute('aria-pressed', 0 === value ? 'true' : 'false');
-    },
+    // Whether the whole timeline goes around; the page has no control
+    // for it.
+    loop: function(value) {},
 
     cache: function(ranges) {
         state.cache = ranges;
-        invalidate();
     },
 
     stats: function(speed, dropped) {
@@ -1147,21 +1500,33 @@ globalThis.tlUI = {
         drawInfo();
     },
 
-    thumbnail: function(index, pixels, width, height) {
-        var card = cards[index];
-        if (!card || width < 1 || height < 1)
+    // The picture asked for under a number, as RGBA, top down.
+    thumbnail: function(id, pixels, width, height) {
+        var entry = thumbIds[id];
+        delete thumbIds[id];
+        if (!entry || width < 1 || height < 1)
         {
             return;
         }
-        card.has = true;
-        card.asked = false;
-        card.canvas.width = width;
-        card.canvas.height = height;
-        card.canvas.getContext('2d').putImageData(
+        var canvas = document.createElement('canvas');
+        canvas.width = width;
+        canvas.height = height;
+        canvas.getContext('2d').putImageData(
             new ImageData(pixels, width, height), 0, 0);
-        if (observer)
+        entry.canvas = canvas;
+        if (strip)
         {
-            observer.unobserve(card.el);
+            strip.baseDirty = true;
+            invalidate();
+        }
+        if (!el.wall.hidden || cards.length)
+        {
+            cards.forEach(function(card) {
+                if (card.entry === entry)
+                {
+                    cardPaint(card);
+                }
+            });
         }
     }
 };

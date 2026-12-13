@@ -143,10 +143,11 @@ The first three are read from the
 [ASWF Digital Production Example Library](https://dpel.aswf.io).
 
 The page draws the controls over the picture, where they fade while it
-plays: the clips as cards to go between, the timeline as a strip to
-scrub along, and the transport. The samples are in the menu at the top
-left. The "classic" query shows the example's own controls, with the
-timeline widget.
+plays: the timeline as a strip to scrub along, a block a clip with its
+picture in it, the transport, and the clips as a grid to pick from. A
+drag across the picture steps through the frames. The samples are in
+the menu at the top left. The "classic" query shows the example's own
+controls, with the timeline widget.
 
 The "url" query plays a movie, a timeline (.otio) or a bundle (.otioz)
 from any host that allows cross-origin range reads. A bundle is read
