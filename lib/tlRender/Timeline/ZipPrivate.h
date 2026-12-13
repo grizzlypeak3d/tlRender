@@ -34,8 +34,22 @@ namespace tl
             void* p = nullptr;
         };
 
+#if defined(__EMSCRIPTEN__)
+        struct HttpStreamDeleter
+        {
+            void operator()(void*) const;
+        };
+        using HttpStreamPtr = std::unique_ptr<void, HttpStreamDeleter>;
+#endif // __EMSCRIPTEN__
+
     public:
         ZipReader(const std::shared_ptr<ftk::LogSystem>&);
+
+#if defined(__EMSCRIPTEN__)
+        struct HttpFile;
+        static std::shared_ptr<HttpFile> httpFileGet(const std::string& url);
+        static void* httpStreamCreate(const std::shared_ptr<HttpFile>&);
+#endif // __EMSCRIPTEN__
 
         struct Entry { int64_t offset; int64_t size; };
 
@@ -43,6 +57,8 @@ namespace tl
         //! so that readers of the same bundle can share one.
         using EntryMap = std::map<std::string, Entry>;
 
+        //! Open a bundle. On the web the name is a URL, and the size is
+        //! found rather than given.
         void open(
             const std::string& fileName,
             size_t fileSize);
@@ -55,6 +71,11 @@ namespace tl
         std::shared_ptr<ftk::LogSystem> _logSystem;
         std::string _fileName;
         size_t _fileSize = 0;
+#if defined(__EMSCRIPTEN__)
+        // Before the reader, so that the reader is destroyed first.
+        std::shared_ptr<HttpFile> _http;
+        HttpStreamPtr _stream;
+#endif // __EMSCRIPTEN__
         MZReaderPtr _reader;
         std::shared_ptr<const EntryMap> _entries;
     };

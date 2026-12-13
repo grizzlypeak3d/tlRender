@@ -8,6 +8,7 @@
 #include <ftk/Core/Format.h>
 #include <ftk/Core/LogSystem.h>
 #include <ftk/Core/OS.h>
+#include <ftk/Core/String.h>
 
 #include <emscripten.h>
 #include <emscripten/proxying.h>
@@ -18,6 +19,7 @@
 #include <chrono>
 #include <cerrno>
 #include <cstddef>
+#include <cstdlib>
 #include <cstring>
 #include <map>
 #include <mutex>
@@ -49,7 +51,9 @@ namespace tl
                 int32_t width = 0;
                 int32_t height = 0;
                 int32_t frameCount = 0;
-                int32_t pad2 = 0;
+                // 1 for a still image: one picture, whatever time is
+                // asked for.
+                int32_t still = 0;
                 double duration = 0.0;
                 double frameDur = 0.0;
                 // 1 asks for frames as textures: the worker hands the
@@ -60,17 +64,22 @@ namespace tl
                 // from then on.
                 int32_t mode = 0;
                 int32_t texture = 0;
+                // Where the media's time starts, from a movie's
+                // timecode: in frames for video, in samples for audio.
+                double start = 0.0;
             };
             static_assert(offsetof(Control, targetUs) == 8, "Control layout");
             static_assert(offsetof(Control, responseSeq) == 24, "Control layout");
             static_assert(offsetof(Control, deliveredFormat) == 28, "Control layout");
             static_assert(offsetof(Control, deliveredTs) == 32, "Control layout");
             static_assert(offsetof(Control, width) == 40, "Control layout");
+            static_assert(offsetof(Control, still) == 52, "Control layout");
             static_assert(offsetof(Control, duration) == 56, "Control layout");
             static_assert(offsetof(Control, frameDur) == 64, "Control layout");
             static_assert(offsetof(Control, mode) == 72, "Control layout");
             static_assert(offsetof(Control, texture) == 76, "Control layout");
-            static_assert(sizeof(Control) == 80, "Control layout");
+            static_assert(offsetof(Control, start) == 80, "Control layout");
+            static_assert(sizeof(Control) == 88, "Control layout");
 
             //! What the main thread needs for the one dispatch it still
             //! performs: creating the worker and introducing a reader to
@@ -78,9 +87,36 @@ namespace tl
             struct Registration
             {
                 std::string url;
+                //! The part of the URL that is the media, when it is a
+                //! member of a bundle; a size of zero is all of it.
+                double offset = 0.0;
+                double size = 0.0;
                 Control* control = nullptr;
                 bool audio = false;
             };
+
+            //! A member of a bundle arrives as a window: the bundle's
+            //! path, and where the member is stored in it.
+            Registration getRegistration(
+                const ftk::Path& path,
+                const std::vector<ftk::MemFile>& memory)
+            {
+                Registration out;
+                if (!memory.empty() &&
+                    !memory[0].path.empty() &&
+                    memory[0].size > 0)
+                {
+                    out.url = memory[0].path;
+                    out.offset = memory[0].offset;
+                    out.size = memory[0].size;
+                }
+                else
+                {
+                    // The page fetches the path as a URL.
+                    out.url = path.get();
+                }
+                return out;
+            }
             std::mutex registryMutex;
             std::map<int, Registration> registry;
             int registryHandle = 0;
@@ -89,7 +125,13 @@ namespace tl
             //! good, like the control blocks.
             std::vector<std::shared_ptr<void> > parkedForever;
 
-            EM_JS(void, wcRegister, (int handle, const char* url, void* ctrl, int audio), {
+            EM_JS(void, wcRegister, (
+                int handle,
+                const char* url,
+                double offset,
+                double size,
+                void* ctrl,
+                int audio), {
                 if (!globalThis.__tlWCWorker)
                 {
                     // The shell can name the worker with its build id
@@ -154,6 +196,8 @@ namespace tl
                 globalThis.__tlWCWorker.postMessage({
                     handle: handle,
                     url: UTF8ToString(url),
+                    off: offset,
+                    size: size,
                     ctrl: ctrl,
                     audio: 0 !== audio });
             });
@@ -196,22 +240,24 @@ namespace tl
             {
                 const int handle = static_cast<int>(
                     reinterpret_cast<intptr_t>(arg));
-                std::string url;
-                Control* control = nullptr;
-                bool audio = false;
+                Registration registration;
                 {
                     std::unique_lock<std::mutex> lock(registryMutex);
                     const auto i = registry.find(handle);
                     if (i != registry.end())
                     {
-                        url = i->second.url;
-                        control = i->second.control;
-                        audio = i->second.audio;
+                        registration = i->second;
                     }
                 }
-                if (control)
+                if (registration.control)
                 {
-                    wcRegister(handle, url.c_str(), control, audio ? 1 : 0);
+                    wcRegister(
+                        handle,
+                        registration.url.c_str(),
+                        registration.offset,
+                        registration.size,
+                        registration.control,
+                        registration.audio ? 1 : 0);
                 }
             }
 
@@ -277,6 +323,11 @@ namespace tl
             //! moves while the reader lives.
             std::shared_ptr<ftk::Image> scratch;
 
+            //! A still image is delivered once and then shared by every
+            //! frame that shows it, rather than a copy or a texture a
+            //! frame.
+            std::shared_ptr<ftk::Image> still;
+
             //! Bumped by cancelRequests(): an in-flight wait whose
             //! generation is stale serves a request nobody wants
             //! anymore, and yields to the fresh one.
@@ -312,6 +363,7 @@ namespace tl
 
         void VideoRead::_init(
             const ftk::Path& path,
+            const std::vector<ftk::MemFile>& memory,
             const IOOptions& options,
             const std::shared_ptr<ftk::LogSystem>& logSystem)
         {
@@ -328,8 +380,9 @@ namespace tl
             {
                 std::unique_lock<std::mutex> lock(registryMutex);
                 p.handle = ++registryHandle;
-                // The page fetches the path as a URL.
-                registry[p.handle] = { path.get(), p.control, false };
+                Registration registration = getRegistration(path, memory);
+                registration.control = p.control;
+                registry[p.handle] = registration;
             }
 
             p.thread = std::thread(
@@ -364,7 +417,7 @@ namespace tl
                             p.control->height,
                             ftk::ImageType::RGBA_U8));
                         p.info.videoTime = OTIO_NS::TimeRange(
-                            OTIO_NS::RationalTime(0.0, rate),
+                            OTIO_NS::RationalTime(p.control->start, rate),
                             OTIO_NS::RationalTime(
                                 p.control->frameCount, rate));
                         p.infoValid = true;
@@ -416,16 +469,17 @@ namespace tl
                 registry.erase(p.handle);
             }
             // The block leaks by design: the worker may still read it
-            // after the close lands, and it is 80 bytes per file opened.
+            // after the close lands, and it is 88 bytes per file opened.
         }
 
         std::shared_ptr<VideoRead> VideoRead::create(
             const ftk::Path& path,
+            const std::vector<ftk::MemFile>& memory,
             const IOOptions& options,
             const std::shared_ptr<ftk::LogSystem>& logSystem)
         {
             auto out = std::shared_ptr<VideoRead>(new VideoRead);
-            out->_init(path, options, logSystem);
+            out->_init(path, memory, options, logSystem);
             return out;
         }
 
@@ -489,6 +543,14 @@ namespace tl
                 {
                     PromiseGuard<VideoData> guard(videoRequest->promise);
 
+                    if (p.still)
+                    {
+                        VideoData data;
+                        data.time = videoRequest->time;
+                        data.image = p.still;
+                        guard.setValue(std::move(data));
+                        continue;
+                    }
                     if (!p.scratch)
                     {
                         p.scratch = ftk::Image::create(p.info.video[0]);
@@ -503,8 +565,10 @@ namespace tl
                         // Half a frame of margin so that a frame's own
                         // exact time cannot round to just before it.
                         const double tUs =
-                            videoRequest->time.value() /
-                                videoRequest->time.rate() * 1000000.0 +
+                            (videoRequest->time.value() /
+                                videoRequest->time.rate() -
+                                p.info.videoTime->start_time().to_seconds()) *
+                                1000000.0 +
                             p.control->frameDur / 2.0;
                         p.control->targetUs = tUs;
                         p.control->ptr = reinterpret_cast<uintptr_t>(
@@ -644,6 +708,10 @@ namespace tl
                             again = true;
                         }
                     }
+                    if (p.control->still && data.image)
+                    {
+                        p.still = data.image;
+                    }
                     guard.setValue(std::move(data));
                 }
             }
@@ -656,6 +724,12 @@ namespace tl
             Control* control = nullptr;
 
             IOInfo info;
+            //! What the file holds. The timeline mixes its clips as one
+            //! layout, the first clip's, and says so with the channel
+            //! count option; a file with another count is converted to
+            //! it here.
+            AudioInfo native;
+            size_t channelCount = 0;
             //! See VideoRead::Private::infoValid; media without an
             //! audio track sets it too, since empty is the answer.
             std::atomic<bool> infoValid{ false };
@@ -692,17 +766,29 @@ namespace tl
 
         void AudioRead::_init(
             const ftk::Path& path,
+            const std::vector<ftk::MemFile>& memory,
             const IOOptions& options,
             const std::shared_ptr<ftk::LogSystem>& logSystem)
         {
             IRead::_init(path, {}, options, logSystem);
             FTK_P();
 
+            // The option's name is the FFmpeg reader's, which the
+            // timeline sets for every reader.
+            if (auto i = options.find("FFmpeg/AudioChannelCount");
+                i != options.end())
+            {
+                p.channelCount = std::max(0, std::atoi(i->second.c_str()));
+            }
+
             p.control = new Control;
             {
                 std::unique_lock<std::mutex> lock(registryMutex);
                 p.handle = ++registryHandle;
-                registry[p.handle] = { path.get(), p.control, true };
+                Registration registration = getRegistration(path, memory);
+                registration.control = p.control;
+                registration.audio = true;
+                registry[p.handle] = registration;
             }
 
             p.thread = std::thread(
@@ -731,13 +817,18 @@ namespace tl
                             p.control->height > 0 &&
                             p.control->frameCount > 0)
                         {
-                            p.info.audio = AudioInfo(
+                            p.native = AudioInfo(
                                 p.control->height,
                                 AudioType::F32,
                                 p.control->width);
+                            p.info.audio = p.native;
+                            if (p.channelCount > 0)
+                            {
+                                p.info.audio.channelCount = p.channelCount;
+                            }
                             p.info.audioTime = OTIO_NS::TimeRange(
                                 OTIO_NS::RationalTime(
-                                    0.0, p.control->width),
+                                    p.control->start, p.control->width),
                                 OTIO_NS::RationalTime(
                                     p.control->frameCount,
                                     p.control->width));
@@ -795,11 +886,12 @@ namespace tl
 
         std::shared_ptr<AudioRead> AudioRead::create(
             const ftk::Path& path,
+            const std::vector<ftk::MemFile>& memory,
             const IOOptions& options,
             const std::shared_ptr<ftk::LogSystem>& logSystem)
         {
             auto out = std::shared_ptr<AudioRead>(new AudioRead);
-            out->_init(path, options, logSystem);
+            out->_init(path, memory, options, logSystem);
             return out;
         }
 
@@ -881,15 +973,16 @@ namespace tl
                                     registryMutex);
                                 parkedForever.push_back(p.scratch);
                             }
-                            p.scratch = Audio::create(p.info.audio, count);
+                            p.scratch = Audio::create(p.native, count);
                         }
                         p.control->targetUs =
                             audioRequest->timeRange.start_time().
-                                rescaled_to(rate).value();
+                                rescaled_to(rate).value() -
+                            p.info.audioTime->start_time().value();
                         p.control->ptr = reinterpret_cast<uintptr_t>(
                             p.scratch->getData());
                         p.control->cap =
-                            count * p.info.audio.getByteCount();
+                            count * p.native.getByteCount();
                         p.control->command = 1;
                         ++seq;
                         __atomic_store_n(
@@ -910,10 +1003,52 @@ namespace tl
                         if (delivered && p.control->deliveredTs >= 0.0)
                         {
                             auto audio = Audio::create(p.info.audio, count);
-                            memcpy(
-                                audio->getData(),
-                                p.scratch->getData(),
-                                audio->getByteCount());
+                            const size_t in = p.native.channelCount;
+                            const size_t out = p.info.audio.channelCount;
+                            if (in == out)
+                            {
+                                memcpy(
+                                    audio->getData(),
+                                    p.scratch->getData(),
+                                    audio->getByteCount());
+                            }
+                            else
+                            {
+                                // One channel goes to all of them and all
+                                // of them are averaged into one; otherwise
+                                // the channels both have are copied and
+                                // the rest are silent.
+                                const float* src = reinterpret_cast<const float*>(
+                                    p.scratch->getData());
+                                float* dst = reinterpret_cast<float*>(
+                                    audio->getData());
+                                for (size_t i = 0; i < count; ++i, src += in, dst += out)
+                                {
+                                    if (1 == in)
+                                    {
+                                        for (size_t c = 0; c < out; ++c)
+                                        {
+                                            dst[c] = src[0];
+                                        }
+                                    }
+                                    else if (1 == out)
+                                    {
+                                        float sum = 0.F;
+                                        for (size_t c = 0; c < in; ++c)
+                                        {
+                                            sum += src[c];
+                                        }
+                                        dst[0] = sum / in;
+                                    }
+                                    else
+                                    {
+                                        for (size_t c = 0; c < out; ++c)
+                                        {
+                                            dst[c] = c < in ? src[c] : 0.F;
+                                        }
+                                    }
+                                }
+                            }
                             data.audio = audio;
                         }
                     }
@@ -929,7 +1064,10 @@ namespace tl
                 {
                     { ".mp4", FileType::Media },
                     { ".m4v", FileType::Media },
-                    { ".mov", FileType::Media }
+                    { ".mov", FileType::Media },
+                    { ".jpg", FileType::Seq },
+                    { ".jpeg", FileType::Seq },
+                    { ".wav", FileType::Audio }
                 },
                 logSystem);
         }
@@ -950,18 +1088,24 @@ namespace tl
 
         std::shared_ptr<IVideoRead> ReadPlugin::videoRead(
             const ftk::Path& path,
-            const std::vector<ftk::MemFile>&,
+            const std::vector<ftk::MemFile>& memory,
             const IOOptions& options)
         {
-            return VideoRead::create(path, options, _logSystem.lock());
+            const std::string ext = ftk::toLower(path.getExt());
+            return ".wav" == ext ?
+                nullptr :
+                VideoRead::create(path, memory, options, _logSystem.lock());
         }
 
         std::shared_ptr<IAudioRead> ReadPlugin::audioRead(
             const ftk::Path& path,
-            const std::vector<ftk::MemFile>&,
+            const std::vector<ftk::MemFile>& memory,
             const IOOptions& options)
         {
-            return AudioRead::create(path, options, _logSystem.lock());
+            const std::string ext = ftk::toLower(path.getExt());
+            return (".jpg" == ext || ".jpeg" == ext) ?
+                nullptr :
+                AudioRead::create(path, memory, options, _logSystem.lock());
         }
     }
 }

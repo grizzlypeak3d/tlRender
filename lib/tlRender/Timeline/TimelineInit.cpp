@@ -612,6 +612,15 @@ namespace tl
                 // each timeline that opens it (the player's, the
                 // thumbnails'), so a 1.6 GB bundle took 4.8 GB, and a
                 // 58 GB one cannot be mapped at all.
+                //
+                // On the web there is no file: the bundle is a URL, its
+                // directory is read as ranges of it (see ZipReader), and
+                // every member is a window that the reader fetches.
+#if defined(__EMSCRIPTEN__)
+                p.zipReader = std::make_shared<ZipReader>(logSystem);
+                auto& zipReader = *p.zipReader;
+                zipReader.open(fileName, 0);
+#else // __EMSCRIPTEN__
                 bool map = !ftk::isNetworkVolume(fileName);
 #if defined(__APPLE__) && TARGET_OS_IOS
                 {
@@ -633,6 +642,7 @@ namespace tl
                 p.zipReader = std::make_shared<ZipReader>(logSystem);
                 auto& zipReader = *p.zipReader;
                 zipReader.open(fileName, p.fileIO->getSize());
+#endif // __EMSCRIPTEN__
 
                 std::string json = zipReader.readText("content.otio");
                 otioTimeline = dynamic_cast<OTIO_NS::Timeline*>(

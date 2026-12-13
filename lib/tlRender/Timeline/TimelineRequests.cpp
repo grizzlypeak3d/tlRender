@@ -140,7 +140,10 @@ namespace tl
         // all here, as this once did, read a bundle of 19,517 JPEG frames
         // whole -- 5 GB -- before the first thumbnail, and iOS killed the
         // application for it.
-        const bool mapped = fileIO->getMemStart() != nullptr;
+        //
+        // On the web the bundle is a URL and there is no file at all: each
+        // member is a window on the URL.
+        const bool mapped = fileIO && fileIO->getMemStart() != nullptr;
         for (const auto& mediaFileName : mediaFileNames)
         {
             const auto entry = zipReader->find(mediaFileName.second);
@@ -175,7 +178,9 @@ namespace tl
             // that cannot take memory -- the FFmpeg command line, or the
             // library reading a window -- can reach the same range
             // through the bundle file.
-            memFile.path = ftk::fromFileSystem(fileIO->getPath());
+            memFile.path = fileIO ?
+                ftk::fromFileSystem(fileIO->getPath()) :
+                path.get();
             memFile.offset = entry->offset;
             (*out)[mediaFileName.first] = memFile;
             ++found;

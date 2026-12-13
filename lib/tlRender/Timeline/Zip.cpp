@@ -7,9 +7,15 @@
 #include <ftk/Core/Format.h>
 #include <ftk/Core/Path.h>
 
+#if defined(__EMSCRIPTEN__)
+#include <emscripten/fetch.h>
+#endif // __EMSCRIPTEN__
+
 #include <algorithm>
 #include <array>
+#include <cstring>
 #include <filesystem>
+#include <functional>
 #include <mutex>
 #include <vector>
 
@@ -61,6 +67,11 @@ namespace tl
         //! again in place is a different archive at the same path.
         std::string entryCacheKey(const std::string& fileName, size_t fileSize)
         {
+#if defined(__EMSCRIPTEN__)
+            // A URL has no modification time to ask for; a bundle on a
+            // server is taken to be the same for as long as the page lives.
+            return ftk::Format("{0};{1}").arg(fileName).arg(fileSize);
+#else // __EMSCRIPTEN__
             int64_t modified = 0;
             std::error_code ec;
             const auto time = std::filesystem::last_write_time(
@@ -71,6 +82,7 @@ namespace tl
             }
             return ftk::Format("{0};{1};{2}").
                 arg(fileName).arg(fileSize).arg(modified);
+#endif // __EMSCRIPTEN__
         }
 
         std::mutex entryCacheMutex;
@@ -136,14 +148,18 @@ namespace tl
         //! sample spread across the file sees a writer that does otherwise.
         constexpr size_t zipVerifySamples = 64;
 
+        //! Read a range of the bundle: from the file, or on the web from
+        //! its URL.
+        using ReadAt = std::function<void(uint8_t*, int64_t, size_t)>;
+
         //! Read a local header to get where an entry's data actually starts.
         int64_t readDataOffset(
-            const std::shared_ptr<ftk::FileIO>& io,
+            const ReadAt& readAt,
             const std::string& fileName,
             int64_t headerOffset)
         {
             uint8_t hdr[zipHeaderSize];
-            io->readAt(hdr, headerOffset, zipHeaderSize);
+            readAt(hdr, headerOffset, zipHeaderSize);
             if (readLE32(hdr) != zipHeaderMagic)
             {
                 throw std::runtime_error(ftk::Format(
@@ -156,6 +172,367 @@ namespace tl
                 readLE16(hdr + zipHeaderExtraLenOffset);
         }
     }
+
+#if defined(__EMSCRIPTEN__)
+    //! A bundle on a server, read as ranges of its URL.
+    //!
+    //! The archive's directory is at its end, and where the end is the
+    //! server may not say: the size of a file on another origin is only
+    //! readable when the server exposes the header that carries it. So the
+    //! last of the file is asked for as a suffix, and the size follows from
+    //! the end of central directory record found in it, which says where
+    //! the directory starts and how long it is.
+    //!
+    //! The ranges read are kept: a timeline opens the bundle, and then the
+    //! thumbnails open it again.
+    struct ZipReader::HttpFile
+    {
+        std::string url;
+        int64_t size = 0;
+
+        struct Chunk
+        {
+            int64_t offset = 0;
+            std::vector<uint8_t> data;
+        };
+        std::mutex mutex;
+        //! The directory first, which stays; the rest are the least
+        //! recently fetched last.
+        std::vector<Chunk> chunks;
+
+        static bool fetch(
+            const std::string& url,
+            const std::string& range,
+            std::vector<uint8_t>& out,
+            bool& whole)
+        {
+            emscripten_fetch_attr_t attr;
+            emscripten_fetch_attr_init(&attr);
+            strcpy(attr.requestMethod, "GET");
+            attr.attributes =
+                EMSCRIPTEN_FETCH_LOAD_TO_MEMORY |
+                EMSCRIPTEN_FETCH_SYNCHRONOUS;
+            const char* headers[] = { "Range", range.c_str(), nullptr };
+            attr.requestHeaders = headers;
+            bool ok = false;
+            if (emscripten_fetch_t* fetch = emscripten_fetch(&attr, url.c_str()))
+            {
+                // A server that ignores ranges answers with the file.
+                if (206 == fetch->status || 200 == fetch->status)
+                {
+                    out.assign(
+                        reinterpret_cast<const uint8_t*>(fetch->data),
+                        reinterpret_cast<const uint8_t*>(fetch->data) +
+                            fetch->numBytes);
+                    whole = 200 == fetch->status;
+                    ok = true;
+                }
+                emscripten_fetch_close(fetch);
+            }
+            return ok;
+        }
+
+        void open()
+        {
+            constexpr size_t tailSize = 64 * 1024;
+            constexpr uint32_t endMagic = 0x06054b50u;
+            constexpr uint32_t locator64Magic = 0x07064b50u;
+            constexpr uint32_t end64Magic = 0x06064b50u;
+            constexpr size_t endSize = 22;
+            constexpr size_t locator64Size = 20;
+            constexpr int64_t directoryMax = 64 * 1024 * 1024;
+
+            Chunk tail;
+            bool whole = false;
+            if (!fetch(url, ftk::Format("bytes=-{0}").arg(tailSize), tail.data, whole))
+            {
+                throw std::runtime_error(ftk::Format(
+                    "Cannot read: \"{0}\"").arg(url));
+            }
+            if (whole)
+            {
+                size = tail.data.size();
+                chunks.push_back(std::move(tail));
+                return;
+            }
+
+            // The end of central directory record: the last one in the
+            // file, with only the archive's comment after it.
+            const auto& d = tail.data;
+            int64_t end = -1;
+            for (int64_t i = static_cast<int64_t>(d.size()) - endSize; i >= 0; --i)
+            {
+                if (readLE32(d.data() + i) == endMagic)
+                {
+                    end = i;
+                    break;
+                }
+            }
+            if (end < 0)
+            {
+                throw std::runtime_error(ftk::Format(
+                    "Cannot find the zip directory: \"{0}\"").arg(url));
+            }
+            int64_t directorySize = readLE32(d.data() + end + 12);
+            int64_t directoryOffset = readLE32(d.data() + end + 16);
+            // Where the record itself is in the file.
+            int64_t endOffset = directoryOffset + directorySize;
+            if (end >= static_cast<int64_t>(locator64Size) &&
+                readLE32(d.data() + end - locator64Size) == locator64Magic)
+            {
+                // A sixty-four bit archive: the locator before the record
+                // says where the sixty-four bit record is, which is
+                // followed by the locator and then by this record.
+                const uint8_t* locator = d.data() + end - locator64Size;
+                const int64_t end64Offset =
+                    static_cast<int64_t>(readLE32(locator + 8)) |
+                    (static_cast<int64_t>(readLE32(locator + 12)) << 32);
+                const int64_t end64 =
+                    end - static_cast<int64_t>(locator64Size) - 56;
+                if (end64 >= 0 && readLE32(d.data() + end64) == end64Magic)
+                {
+                    const uint8_t* record = d.data() + end64;
+                    const int64_t recordSize =
+                        static_cast<int64_t>(readLE32(record + 4)) |
+                        (static_cast<int64_t>(readLE32(record + 8)) << 32);
+                    directorySize =
+                        static_cast<int64_t>(readLE32(record + 40)) |
+                        (static_cast<int64_t>(readLE32(record + 44)) << 32);
+                    directoryOffset =
+                        static_cast<int64_t>(readLE32(record + 48)) |
+                        (static_cast<int64_t>(readLE32(record + 52)) << 32);
+                    endOffset = end64Offset + 12 + recordSize + locator64Size;
+                }
+            }
+            size = endOffset + (static_cast<int64_t>(d.size()) - end);
+            tail.offset = size - static_cast<int64_t>(d.size());
+            if (tail.offset < 0 || directoryOffset < 0 || directoryOffset > size)
+            {
+                throw std::runtime_error(ftk::Format(
+                    "Cannot read the zip directory: \"{0}\"").arg(url));
+            }
+
+            // A directory longer than what was fetched is fetched whole,
+            // rather than piece by piece as it is walked.
+            if (directoryOffset < tail.offset &&
+                tail.offset - directoryOffset <= directoryMax)
+            {
+                Chunk directory;
+                directory.offset = directoryOffset;
+                if (fetch(
+                    url,
+                    ftk::Format("bytes={0}-{1}").
+                        arg(directoryOffset).arg(tail.offset - 1),
+                    directory.data,
+                    whole) && !whole)
+                {
+                    directory.data.insert(
+                        directory.data.end(),
+                        tail.data.begin(),
+                        tail.data.end());
+                    tail = std::move(directory);
+                }
+            }
+            chunks.push_back(std::move(tail));
+        }
+
+        bool read(int64_t offset, uint8_t* out, size_t count)
+        {
+            constexpr int64_t fetchSize = 256 * 1024;
+            constexpr size_t chunksMax = 9;
+
+            std::unique_lock<std::mutex> lock(mutex);
+            while (count > 0)
+            {
+                if (offset < 0 || offset >= size)
+                {
+                    return false;
+                }
+                const Chunk* found = nullptr;
+                for (const auto& chunk : chunks)
+                {
+                    if (offset >= chunk.offset &&
+                        offset < chunk.offset +
+                            static_cast<int64_t>(chunk.data.size()))
+                    {
+                        found = &chunk;
+                        break;
+                    }
+                }
+                if (!found)
+                {
+                    Chunk chunk;
+                    chunk.offset = offset;
+                    const int64_t last = std::min(
+                        size,
+                        offset + std::max(
+                            static_cast<int64_t>(count), fetchSize)) - 1;
+                    bool whole = false;
+                    if (!fetch(
+                        url,
+                        ftk::Format("bytes={0}-{1}").arg(offset).arg(last),
+                        chunk.data,
+                        whole) || whole || chunk.data.empty())
+                    {
+                        return false;
+                    }
+                    chunks.push_back(std::move(chunk));
+                    if (chunks.size() > chunksMax)
+                    {
+                        chunks.erase(chunks.begin() + 1);
+                    }
+                    found = &chunks.back();
+                }
+                const size_t skip = offset - found->offset;
+                const size_t n = std::min(count, found->data.size() - skip);
+                memcpy(out, found->data.data() + skip, n);
+                out += n;
+                offset += n;
+                count -= n;
+            }
+            return true;
+        }
+    };
+
+    namespace
+    {
+        constexpr size_t httpFileCacheMax = 4;
+        std::mutex httpFileCacheMutex;
+        std::vector<std::shared_ptr<ZipReader::HttpFile> > httpFileCache;
+
+        //! minizip reads the archive through this.
+        struct HttpStream
+        {
+            mz_stream stream;
+            std::shared_ptr<ZipReader::HttpFile> file;
+            int64_t pos = 0;
+        };
+
+        int32_t httpStreamOpen(void*, const char*, int32_t)
+        {
+            return MZ_OK;
+        }
+
+        int32_t httpStreamIsOpen(void*)
+        {
+            return MZ_OK;
+        }
+
+        int32_t httpStreamRead(void* stream, void* buf, int32_t size)
+        {
+            auto s = static_cast<HttpStream*>(stream);
+            const int64_t count = std::min(
+                static_cast<int64_t>(size),
+                std::max(s->file->size - s->pos, static_cast<int64_t>(0)));
+            if (count <= 0)
+            {
+                return 0;
+            }
+            if (!s->file->read(s->pos, static_cast<uint8_t*>(buf), count))
+            {
+                return MZ_READ_ERROR;
+            }
+            s->pos += count;
+            return static_cast<int32_t>(count);
+        }
+
+        int32_t httpStreamWrite(void*, const void*, int32_t)
+        {
+            return MZ_WRITE_ERROR;
+        }
+
+        int64_t httpStreamTell(void* stream)
+        {
+            return static_cast<HttpStream*>(stream)->pos;
+        }
+
+        int32_t httpStreamSeek(void* stream, int64_t offset, int32_t origin)
+        {
+            auto s = static_cast<HttpStream*>(stream);
+            int64_t pos = 0;
+            switch (origin)
+            {
+            case MZ_SEEK_SET: pos = offset; break;
+            case MZ_SEEK_CUR: pos = s->pos + offset; break;
+            case MZ_SEEK_END: pos = s->file->size + offset; break;
+            default: return MZ_SEEK_ERROR;
+            }
+            if (pos < 0 || pos > s->file->size)
+            {
+                return MZ_SEEK_ERROR;
+            }
+            s->pos = pos;
+            return MZ_OK;
+        }
+
+        int32_t httpStreamClose(void*)
+        {
+            return MZ_OK;
+        }
+
+        int32_t httpStreamError(void*)
+        {
+            return MZ_OK;
+        }
+
+        mz_stream_vtbl httpStreamVtbl =
+        {
+            httpStreamOpen,
+            httpStreamIsOpen,
+            httpStreamRead,
+            httpStreamWrite,
+            httpStreamTell,
+            httpStreamSeek,
+            httpStreamClose,
+            httpStreamError,
+            nullptr,
+            nullptr,
+            nullptr,
+            nullptr
+        };
+    }
+
+    std::shared_ptr<ZipReader::HttpFile> ZipReader::httpFileGet(
+        const std::string& url)
+    {
+        std::unique_lock<std::mutex> lock(httpFileCacheMutex);
+        for (size_t i = 0; i < httpFileCache.size(); ++i)
+        {
+            if (httpFileCache[i]->url == url)
+            {
+                auto out = httpFileCache[i];
+                httpFileCache.erase(httpFileCache.begin() + i);
+                httpFileCache.push_back(out);
+                return out;
+            }
+        }
+        // Opened with the cache held: a second reader of the same bundle
+        // waits for the first one's fetch and does not repeat it.
+        auto out = std::make_shared<HttpFile>();
+        out->url = url;
+        out->open();
+        httpFileCache.push_back(out);
+        while (httpFileCache.size() > httpFileCacheMax)
+        {
+            httpFileCache.erase(httpFileCache.begin());
+        }
+        return out;
+    }
+
+    void* ZipReader::httpStreamCreate(const std::shared_ptr<HttpFile>& file)
+    {
+        auto out = new HttpStream;
+        out->stream.vtbl = &httpStreamVtbl;
+        out->stream.base = nullptr;
+        out->file = file;
+        return out;
+    }
+
+    void ZipReader::HttpStreamDeleter::operator()(void* p) const
+    {
+        delete static_cast<HttpStream*>(p);
+    }
+#endif // __EMSCRIPTEN__
 
     void ZipReader::MZReaderDeleter::operator()(void* p) const
     {
@@ -188,13 +565,25 @@ namespace tl
         _fileName = fileName;
         _fileSize = fileSize;
 
+#if defined(__EMSCRIPTEN__)
+        // The name is a URL. The size is not asked of the server but
+        // worked out from the end of the archive, see HttpFile.
+        _http = httpFileGet(fileName);
+        _fileSize = fileSize = _http->size;
+        _stream.reset(httpStreamCreate(_http));
+#endif // __EMSCRIPTEN__
+
         _reader.reset(mz_zip_reader_create());
         if (!_reader.get())
         {
             throw std::runtime_error(ftk::Format(
                 "Cannot create zip reader: \"{0}\"").arg(fileName));
         }
+#if defined(__EMSCRIPTEN__)
+        int32_t err = mz_zip_reader_open(_reader.get(), _stream.get());
+#else // __EMSCRIPTEN__
         int32_t err = mz_zip_reader_open_file(_reader.get(), fileName.c_str());
+#endif // __EMSCRIPTEN__
         if (err != MZ_OK)
         {
             throw std::runtime_error(ftk::Format(
@@ -311,11 +700,28 @@ namespace tl
         // entry's local header begins, so the offset follows from the size in
         // the central directory. That leaves the last entry, and any entry
         // whose data is followed by a descriptor, to be read.
-        auto io = ftk::FileIO::create(
+#if defined(__EMSCRIPTEN__)
+        const auto httpFile = _http;
+        const ReadAt io = [httpFile, fileName](
+            uint8_t* out, int64_t offset, size_t size)
+        {
+            if (!httpFile->read(offset, out, size))
+            {
+                throw std::runtime_error(ftk::Format(
+                    "Cannot read zip entry header: \"{0}\"").arg(fileName));
+            }
+        };
+#else // __EMSCRIPTEN__
+        auto fileIO = ftk::FileIO::create(
             fileName,
             ftk::FileMode::Read,
             ftk::FileRead::Normal,
             ftk::FileAccess::Random);
+        const ReadAt io = [fileIO](uint8_t* out, int64_t offset, size_t size)
+        {
+            fileIO->readAt(out, offset, size);
+        };
+#endif // __EMSCRIPTEN__
         size_t readCount = 0;
 
         // How many bytes sit between an entry's data and the next local
