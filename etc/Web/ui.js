@@ -276,12 +276,6 @@ function draw()
     {
         setCurrent(current);
     }
-    if (current >= 0 && cards[current])
-    {
-        var clip = state.clips[current];
-        cards[current].bar.style.width =
-            Math.max(0, Math.min(100, (state.time - clip.start) / clip.duration * 100)) + '%';
-    }
     drawStrip();
 }
 
@@ -473,7 +467,6 @@ function buildCards()
         b.title = name;
         b.innerHTML =
             '<canvas width="2" height="2"></canvas>' +
-            '<span class="tl-card-bar"><i></i></span>' +
             '<span class="tl-card-text"><b>' + (i + 1) + '</b><span>' +
             escapeHtml(name) + '</span><i>' + lengthLabel(clip.duration) + '</i></span>';
         b.addEventListener('click', function() {
@@ -485,7 +478,6 @@ function buildCards()
             index: i,
             el: b,
             canvas: b.querySelector('canvas'),
-            bar: b.querySelector('.tl-card-bar i'),
             asked: false,
             has: false
         });
@@ -506,6 +498,37 @@ function centerCard(index, smooth)
             left: card.offsetLeft - (el.cards.clientWidth - card.offsetWidth) / 2,
             behavior: smooth ? 'smooth' : 'auto'
         });
+    }
+}
+
+// Bring the current card into view, and leave the cards alone when it
+// already is: while playing they turn like a page, the current card
+// first, and otherwise it is put in the middle.
+function followCard(index, playing)
+{
+    if (index < 0 || !cards[index] || el.cards.hidden)
+    {
+        return;
+    }
+    var card = cards[index].el;
+    // Where the card is along the row, from the first card.
+    var left = card.offsetLeft - cards[0].el.offsetLeft;
+    var view = el.cards.scrollLeft;
+    if (left >= view - 1 &&
+        left + card.offsetWidth <= view + el.cards.clientWidth + 1)
+    {
+        return;
+    }
+    if (playing)
+    {
+        // Turned when it is the next page; anywhere further -- the
+        // controls were away for a while -- is gone to at once.
+        var near = Math.abs(left - view) <= el.cards.clientWidth * 1.5;
+        el.cards.scrollTo({ left: left, behavior: near ? 'smooth' : 'auto' });
+    }
+    else
+    {
+        centerCard(index, false);
     }
 }
 
@@ -534,7 +557,7 @@ function setCurrent(index)
         // by hand.
         if (performance.now() - lastCardsTouch > 4000)
         {
-            centerCard(index, state.playback);
+            followCard(index, state.playback);
         }
     }
 }

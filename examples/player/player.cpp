@@ -318,6 +318,12 @@ int main(int argc, char** argv)
         overlayLayout->setVStretch(Stretch::Expanding);
         auto viewport = tl::ui::Viewport::create(context, overlayLayout);
         window->setViewport(viewport);
+        if (htmlUI)
+        {
+            // The picture is all there is to drag under the page's
+            // controls, and a laptop or a finger has no middle button.
+            viewport->setPanBinding(MouseButton::Left, KeyModifier::None);
+        }
         // The overlay gives the full box; the spacers and the cross
         // axis alignment are what center the label in it.
         auto loadingLayout = HorizontalLayout::create(context);
