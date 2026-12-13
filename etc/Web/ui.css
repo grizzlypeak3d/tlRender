@@ -270,6 +270,8 @@
     cursor: pointer;
     touch-action: none;
 }
+/* With the row of sound under it. */
+.tl-sound .tl-strip { height: calc(var(--tl-strip-h) + 25px); }
 .tl-strip canvas { display: block; width: 100%; height: 100%; border-radius: 3px; }
 .tl-tip {
     position: absolute;
@@ -296,7 +298,8 @@
     margin-top: 6px;
 }
 .tl-row .tl-play svg { width: 24px; height: 24px; }
-.tl-loop { padding: 0 12px; margin-left: 8px; border-radius: 999px; height: 30px; }
+.tl-clip-step { display: flex; align-items: center; margin-left: 8px; }
+.tl-loop { padding: 0 12px; border-radius: 999px; height: 30px; }
 .tl-loop span { font-size: 14px; }
 .tl-time {
     flex: none;

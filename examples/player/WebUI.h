@@ -19,11 +19,11 @@ bool hasWebUI();
 //!
 //! * To the page, calls on its tlUI object: opened() with the timeline
 //!   and its clips, failed(), time(), playback(), volume(), mute(),
-//!   loop(), cache(), stats() and thumbnail().
+//!   loop(), cache(), stats(), thumbnail() and waveform().
 //! * From the page, the functions exported at the end of WebUI.cpp:
 //!   tlPlayback(), tlSeek(), tlStep(), tlSetVolume(), tlSetMute(),
-//!   tlSetLoop(), tlSetInOut(), tlFrameView(), tlThumbnail() and
-//!   tlThumbnailCancel().
+//!   tlSetLoop(), tlSetInOut(), tlFrameView(), tlThumbnail(),
+//!   tlThumbnailCancel(), tlWaveform() and tlWaveformCancel().
 //!
 //! Times cross as seconds from the start of the timeline.
 class WebUI : public std::enable_shared_from_this<WebUI>

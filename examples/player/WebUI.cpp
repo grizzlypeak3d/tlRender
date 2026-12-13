@@ -26,8 +26,13 @@
 #include <emscripten.h>
 
 #include <algorithm>
+#include <atomic>
 #include <cmath>
+#include <deque>
+#include <list>
 #include <map>
+#include <mutex>
+#include <thread>
 #include <vector>
 
 namespace
@@ -216,6 +221,27 @@ struct WebUI::Private
     double rate = 24.0;
 
     std::map<int, tl::ui::ThumbnailRequest> thumbnails;
+
+    //! The sound, for the page's waveform: read through a timeline of
+    //! its own, so that the readers the picture plays from are not kept
+    //! waiting, a second at a time and only a few short windows of each
+    //! (see the reader's "WebCodecs/AudioWindows"), since the file is on
+    //! a server and all of its sound is most of the file.
+    struct Wave
+    {
+        std::thread thread;
+        std::mutex mutex;
+        std::shared_ptr<tl::Timeline> timeline;
+    };
+    std::shared_ptr<Wave> wave;
+    struct WaveRead
+    {
+        int second = 0;
+        int windows = 0;
+        tl::AudioRequest request;
+    };
+    std::deque<std::pair<int, int> > waveQueue;
+    std::list<WaveRead> waveReads;
     std::shared_ptr<ftk::Timer> thumbnailTimer;
     std::shared_ptr<ftk::Timer> statsTimer;
 
@@ -244,6 +270,15 @@ struct WebUI::Private
     }
 
     void thumbnailsTick();
+    void waveTick();
+
+    ~Private()
+    {
+        if (wave && wave->thread.joinable())
+        {
+            wave->thread.join();
+        }
+    }
 };
 
 struct WebUIAccess
@@ -376,7 +411,38 @@ void WebUI::setPlayer(const std::shared_ptr<tl::Player>& player)
         p.thumbnailTimer->setRepeating(true);
         p.thumbnailTimer->start(
             std::chrono::milliseconds(50),
-            [pp] { pp->thumbnailsTick(); });
+            [pp]
+            {
+                pp->thumbnailsTick();
+                pp->waveTick();
+            });
+
+        if (player->getIOInfo().audio.isValid() && !p.wave)
+        {
+            // Opened off the main thread, as the player's is: opening
+            // fetches, and the main thread cannot wait for one.
+            p.wave = std::make_shared<Private::Wave>();
+            auto wave = p.wave;
+            tl::Options options = player->getTimeline()->getOptions();
+            options.ioOptions.erase("Texture");
+            // A reader a file is cheap here, and an edit can have many
+            // files of sound.
+            options.readCacheMax = 40;
+            const ftk::Path path = player->getPath();
+            wave->thread = std::thread(
+                [wave, context, path, options]
+                {
+                    try
+                    {
+                        auto timeline = tl::Timeline::create(
+                            context, path, options);
+                        std::unique_lock<std::mutex> lock(wave->mutex);
+                        wave->timeline = timeline;
+                    }
+                    catch (const std::exception&)
+                    {}
+                });
+        }
 
         p.statsTimer = ftk::Timer::create(context);
         p.statsTimer->setRepeating(true);
@@ -406,11 +472,13 @@ void WebUI::Private::thumbnailsTick()
             i->second.future.wait_for(std::chrono::seconds(0)) ==
             std::future_status::ready)
         {
+            bool sent = false;
             if (auto image = i->second.future.get())
             {
                 const auto pixels = toRGBA(image);
                 if (!pixels.empty())
                 {
+                    sent = true;
                     // Copied out of the wasm memory, which is shared:
                     // a canvas does not take shared pixels.
                     EM_ASM(
@@ -428,6 +496,13 @@ void WebUI::Private::thumbnailsTick()
                         image->getHeight());
                 }
             }
+            if (!sent)
+            {
+                // The page is told of a picture that could not be
+                // read too: it asks for a few at a time, and counts
+                // them back.
+                EM_ASM({ tlUI.thumbnail($0, null, 0, 0); }, i->first);
+            }
             i = thumbnails.erase(i);
         }
         else
@@ -437,8 +512,134 @@ void WebUI::Private::thumbnailsTick()
     }
 }
 
+void WebUI::Private::waveTick()
+{
+    if (!wave)
+    {
+        return;
+    }
+    std::shared_ptr<tl::Timeline> timeline;
+    {
+        std::unique_lock<std::mutex> lock(wave->mutex);
+        timeline = wave->timeline;
+    }
+    if (!timeline)
+    {
+        return;
+    }
+
+    auto i = waveReads.begin();
+    while (i != waveReads.end())
+    {
+        if (i->request.future.valid() &&
+            i->request.future.wait_for(std::chrono::seconds(0)) ==
+            std::future_status::ready)
+        {
+            // The layers summed, as they play, and the loudest sample
+            // of each part of the second.
+            const tl::AudioFrame frame = i->request.future.get();
+            std::vector<float> mix;
+            size_t channels = 0;
+            for (const auto& layer : frame.layers)
+            {
+                if (!layer.audio ||
+                    layer.audio->getType() != tl::AudioType::F32)
+                {
+                    continue;
+                }
+                const size_t count =
+                    layer.audio->getSampleCount() *
+                    layer.audio->getChannelCount();
+                if (mix.empty())
+                {
+                    mix.resize(count, 0.F);
+                    channels = layer.audio->getChannelCount();
+                }
+                const float* data = reinterpret_cast<const float*>(
+                    layer.audio->getData());
+                for (size_t j = 0; j < std::min(count, mix.size()); ++j)
+                {
+                    mix[j] += data[j];
+                }
+            }
+            std::vector<float> peaks(i->windows, 0.F);
+            if (channels > 0)
+            {
+                const size_t samples = mix.size() / channels;
+                for (size_t j = 0; j < samples; ++j)
+                {
+                    float& peak = peaks[std::min(
+                        j * peaks.size() / samples, peaks.size() - 1)];
+                    for (size_t c = 0; c < channels; ++c)
+                    {
+                        peak = std::max(
+                            peak, std::fabs(mix[j * channels + c]));
+                    }
+                }
+            }
+            EM_ASM(
+                {
+                    tlUI.waveform(
+                        $0,
+                        new Float32Array(
+                            HEAPF32.subarray($1 >> 2, ($1 >> 2) + $2)));
+                },
+                i->second,
+                peaks.data(),
+                static_cast<int>(peaks.size()));
+            i = waveReads.erase(i);
+        }
+        else
+        {
+            ++i;
+        }
+    }
+
+    // One at a time while the picture plays, which wants the network
+    // for itself.
+    const size_t readsMax =
+        player->getPlayback() != tl::Playback::Stop ? 1 : 3;
+    while (waveReads.size() < readsMax && !waveQueue.empty())
+    {
+        WaveRead read;
+        read.second = waveQueue.front().first;
+        read.windows = waveQueue.front().second;
+        waveQueue.pop_front();
+        tl::IOOptions options;
+        options["WebCodecs/AudioWindows"] = std::to_string(read.windows);
+        // The timeline's seconds are counted from zero, not from its
+        // start, and the page's from its start: the second that holds
+        // the start is the page's first, and the page allows for the
+        // part of it before the start.
+        const double start = std::floor(
+            player->getTimeRange().start_time().rescaled_to(1.0).value());
+        read.request = timeline->getAudio(start + read.second, options);
+        waveReads.push_back(std::move(read));
+    }
+}
+
 extern "C"
 {
+    //! Ask for the loudness of a second of the timeline's sound, at so
+    //! many points along it; it arrives at the page's waveform().
+    EMSCRIPTEN_KEEPALIVE void tlWaveform(int second, int windows)
+    {
+        auto p = WebUIAccess::get();
+        if (p && p->wave && second >= 0 && windows >= 1 && windows <= 32)
+        {
+            p->waveQueue.push_back(std::make_pair(second, windows));
+        }
+    }
+
+    //! Forget what was asked for and has not been read yet.
+    EMSCRIPTEN_KEEPALIVE void tlWaveformCancel()
+    {
+        if (auto p = WebUIAccess::get())
+        {
+            p->waveQueue.clear();
+        }
+    }
+
     //! 0 stops, 1 plays, 2 plays in reverse, -1 toggles.
     EMSCRIPTEN_KEEPALIVE void tlPlayback(int value)
     {
