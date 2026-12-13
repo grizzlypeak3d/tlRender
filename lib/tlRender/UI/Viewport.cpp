@@ -27,7 +27,6 @@
 #include <ftk/Core/LogSystem.h>
 #include <ftk/Core/RenderUtil.h>
 
-#include <cstdlib>
 #include <algorithm>
 #include <cmath>
 
@@ -1105,16 +1104,9 @@ namespace tl
                 {
                     if (const auto& frameTime = window->getFrameTime())
                     {
-                        // TLRENDER_FRAME_BIAS=0: the frame asked for
-                        // plainly, for comparing.
-                        static const bool biased = []
-                            {
-                                const char* env = std::getenv("TLRENDER_FRAME_BIAS");
-                                return !env || std::string(env) != "0";
-                            }();
-                        if (const auto time = biased ?
-                            p.player->getTimeAt(*frameTime, p.ownFrameBias) :
-                            p.player->getTimeAt(*frameTime))
+                        if (const auto time = p.player->getTimeAt(
+                            *frameTime,
+                            p.ownFrameBias))
                         {
                             ownFrame = true;
                             const auto video = p.player->getVideoAt(*time);
