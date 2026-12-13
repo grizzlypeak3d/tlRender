@@ -181,7 +181,8 @@
     align-items: center;
     justify-content: center;
 }
-.tl-big svg { width: 36px; height: 36px; margin-left: 4px; }
+/* The triangle's weight is at the middle of its box as drawn. */
+.tl-big svg { width: 36px; height: 36px; }
 .tl-big:hover { background: rgba(40, 40, 42, .9) !important; }
 .tl-status {
     max-width: 520px;
@@ -311,12 +312,50 @@
 }
 .tl-spacer { flex: 1 1 0; min-width: 0; }
 .tl-volume { display: flex; align-items: center; }
+/* The slider is drawn here: a browser's own trough does not show on
+   black. Filled as far as the thumb, by --tl-fill. */
 .tl-volume input {
+    -webkit-appearance: none;
+    appearance: none;
     width: 84px;
     margin: 0 8px 0 2px;
     height: var(--tl-hit);
-    accent-color: var(--tl-accent);
+    background: none;
     cursor: pointer;
+}
+.tl-volume input::-webkit-slider-runnable-track {
+    height: 4px;
+    border-radius: 2px;
+    background: linear-gradient(
+        to right,
+        var(--tl-accent) 0, var(--tl-accent) var(--tl-fill, 100%),
+        rgba(255, 255, 255, .3) var(--tl-fill, 100%), rgba(255, 255, 255, .3) 100%);
+}
+.tl-volume input::-moz-range-track {
+    height: 4px;
+    border-radius: 2px;
+    background: rgba(255, 255, 255, .3);
+}
+.tl-volume input::-moz-range-progress {
+    height: 4px;
+    border-radius: 2px;
+    background: var(--tl-accent);
+}
+.tl-volume input::-webkit-slider-thumb {
+    -webkit-appearance: none;
+    width: 14px;
+    height: 14px;
+    margin-top: -5px;
+    border: 0;
+    border-radius: 50%;
+    background: #fff;
+}
+.tl-volume input::-moz-range-thumb {
+    width: 14px;
+    height: 14px;
+    border: 0;
+    border-radius: 50%;
+    background: #fff;
 }
 @media (pointer: coarse) {
     /* The device's own buttons set the volume. */
