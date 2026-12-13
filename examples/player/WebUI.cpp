@@ -512,6 +512,13 @@ void WebUI::Private::thumbnailsTick()
     }
 }
 
+namespace
+{
+    //! How many peaks a window of the waveform is told as; the page's
+    //! WAVE_SLICES.
+    const size_t waveSlices = 4;
+}
+
 void WebUI::Private::waveTick()
 {
     if (!wave)
@@ -540,6 +547,7 @@ void WebUI::Private::waveTick()
             const tl::AudioFrame frame = i->request.future.get();
             std::vector<float> mix;
             size_t channels = 0;
+            size_t rate = 0;
             for (const auto& layer : frame.layers)
             {
                 if (!layer.audio ||
@@ -554,6 +562,7 @@ void WebUI::Private::waveTick()
                 {
                     mix.resize(count, 0.F);
                     channels = layer.audio->getChannelCount();
+                    rate = layer.audio->getSampleRate();
                 }
                 const float* data = reinterpret_cast<const float*>(
                     layer.audio->getData());
@@ -562,14 +571,28 @@ void WebUI::Private::waveTick()
                     mix[j] += data[j];
                 }
             }
-            std::vector<float> peaks(i->windows, 0.F);
+            // A window is a thirtieth of a second read at the start of
+            // its part of the second (see the reader), and is told as
+            // several peaks, a slice of it each: the page draws a
+            // column a pixel wide from each, which a single peak, drawn
+            // as wide as the windows are apart, was too coarse for.
+            std::vector<float> peaks(i->windows * waveSlices, 0.F);
             if (channels > 0)
             {
                 const size_t samples = mix.size() / channels;
+                const size_t part = std::max(
+                    samples / i->windows, static_cast<size_t>(1));
+                const size_t window = std::max(
+                    std::min(part, rate / 30), static_cast<size_t>(1));
                 for (size_t j = 0; j < samples; ++j)
                 {
-                    float& peak = peaks[std::min(
-                        j * peaks.size() / samples, peaks.size() - 1)];
+                    const size_t w = std::min(
+                        j / part, static_cast<size_t>(i->windows - 1));
+                    // What a clip that covers part of the second put
+                    // elsewhere in it is folded in.
+                    const size_t slice =
+                        ((j - w * part) * waveSlices / window) % waveSlices;
+                    float& peak = peaks[w * waveSlices + slice];
                     for (size_t c = 0; c < channels; ++c)
                     {
                         peak = std::max(

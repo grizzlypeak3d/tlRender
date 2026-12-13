@@ -400,6 +400,8 @@ var RAIL = 7;
 // The row of sound under the blocks, and the gap above it.
 var WAVE_H = 22;
 var WAVE_GAP = 3;
+// How many peaks a window of the sound comes as, a slice of it each.
+var WAVE_SLICES = 4;
 var PICTURE_MIN = 18;
 var NAME_MIN = 44;
 var FRAME_MAX = 16;
@@ -549,6 +551,8 @@ function stripLayout()
 //
 
 var wave = { peaks: {} };
+// Solid, since the columns overlap.
+var WAVE_COLOR = '#8b8b90';
 
 // The seconds asked for are whole seconds of the timeline's clock,
 // which its start need not be on: how far before the start the first
@@ -587,7 +591,7 @@ function waveLayout(s)
     for (var second = first; second < last; second += s.waveStep)
     {
         var have = wave.peaks[second];
-        if (!have || have.length < s.waveWindows)
+        if (!have || have.length < s.waveWindows * WAVE_SLICES)
         {
             call('tlWaveform', second, s.waveWindows);
         }
@@ -612,16 +616,18 @@ function drawWave(c, s)
         {
             continue;
         }
-        // Zoomed out, a second's loudest stands for the seconds to the
-        // next one read.
-        var count = s.waveStep > 1 ? 1 : peaks.length;
+        // A column a slice, each about a pixel wide; they overlap
+        // where they are narrower than one, and the taller shows.
+        // Zoomed out, one window stands for the seconds to the next
+        // one read.
+        var count = s.waveStep > 1 ? WAVE_SLICES : peaks.length;
         var span = s.waveStep / count;
         for (var i = 0; i < count; ++i)
         {
             var value = peaks[i];
             if (s.waveStep > 1)
             {
-                for (var j = 1; j < peaks.length; ++j)
+                for (var j = i + WAVE_SLICES; j < peaks.length; j += WAVE_SLICES)
                 {
                     value = Math.max(value, peaks[j]);
                 }
@@ -635,8 +641,10 @@ function drawWave(c, s)
             var x1 = stripX(t + span);
             c.fillStyle = clip && t + span / 2 >= clip.start &&
                 t + span / 2 < clip.start + clip.duration ?
-                ACCENT : 'rgba(255, 255, 255, .55)';
-            c.fillRect(x0, mid - half, Math.max(1, x1 - x0), half * 2);
+                ACCENT : WAVE_COLOR;
+            c.fillRect(
+                Math.floor(x0), mid - half,
+                Math.max(1, Math.ceil(x1) - Math.floor(x0)), half * 2);
         }
     }
 }
