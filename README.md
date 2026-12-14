@@ -129,25 +129,33 @@ timeline.
 ## Web Player
 
 An experimental build of the example player runs in the browser,
-playing movies, timelines and bundles with the WebCodecs API:
+playing movies, timelines and bundles with the WebCodecs API. Each of
+these opens in a player of its own:
 
-* [ASC StEM2](https://grizzlypeak3d.github.io/tlRender/player/), 197
-  clips
-* [AWS Picchu Edit](https://grizzlypeak3d.github.io/tlRender/player/?url=https://aswf-dpel-assets.s3.amazonaws.com/picchu/aws-picchu-edit-4096x2048.otioz),
-  a bundle in 4K
-* [Netflix Animation Studios ALab](https://grizzlypeak3d.github.io/tlRender/player/?url=https://aswf-dpel-assets.s3.amazonaws.com/alab-trailer/alab_mk020_final_edit.h264.otioz),
-  a bundle
-* [Test pattern](https://grizzlypeak3d.github.io/tlRender/player/?url=test.otio)
+| | |
+| --- | --- |
+| [![ASC StEM2](https://raw.githubusercontent.com/grizzlypeak3d/tlRender/main/etc/Images/web_stem2.jpg)](https://grizzlypeak3d.github.io/tlRender/player/) | [![AWS Picchu Edit](https://raw.githubusercontent.com/grizzlypeak3d/tlRender/main/etc/Images/web_picchu.jpg)](https://grizzlypeak3d.github.io/tlRender/player/?url=https://aswf-dpel-assets.s3.amazonaws.com/picchu/aws-picchu-edit-4096x2048.otioz) |
+| [ASC StEM2](https://grizzlypeak3d.github.io/tlRender/player/): a timeline of 197 clips, 2K H.264, 17 minutes | [AWS Picchu Edit](https://grizzlypeak3d.github.io/tlRender/player/?url=https://aswf-dpel-assets.s3.amazonaws.com/picchu/aws-picchu-edit-4096x2048.otioz): a bundle, 18 clips of 4K H.264 and 21 audio tracks |
+| [![Netflix Animation Studios ALab](https://raw.githubusercontent.com/grizzlypeak3d/tlRender/main/etc/Images/web_alab.jpg)](https://grizzlypeak3d.github.io/tlRender/player/?url=https://aswf-dpel-assets.s3.amazonaws.com/alab-trailer/alab_mk020_final_edit.h264.otioz) | [![Test pattern](https://raw.githubusercontent.com/grizzlypeak3d/tlRender/main/etc/Images/web_test.jpg)](https://grizzlypeak3d.github.io/tlRender/player/?url=test.otio) |
+| [Netflix Animation Studios ALab](https://grizzlypeak3d.github.io/tlRender/player/?url=https://aswf-dpel-assets.s3.amazonaws.com/alab-trailer/alab_mk020_final_edit.h264.otioz): a bundle, 31 clips of HD H.264 | [Test pattern](https://grizzlypeak3d.github.io/tlRender/player/?url=test.otio): two clips of a test movie |
 
 The first three are read from the
-[ASWF Digital Production Example Library](https://dpel.aswf.io).
+[ASWF Digital Production Example Library](https://dpel.aswf.io), under
+the [ASWF Digital Assets License](etc/Web/LICENSE_ASWF_Digital_Assets.txt):
+
+* StEM2 -- Copyright 2022 -- American Society of Cinematographers --
+  All rights reserved.
+* AWS Picchu Edit Copyright 2023 Amazon Web Services. All rights
+  reserved.
+* Netflix Animation Studios ALab Copyright 2025 Netflix, Inc. All
+  rights reserved.
 
 The page draws the controls over the picture, where they fade while it
 plays: the timeline as a strip to scrub along, a block a clip with its
 picture in it and the sound under it, the transport, and the clips as a
-grid to pick from. A drag across the picture steps through the frames. The samples are in
-the menu at the top left. The "classic" query shows the example's own
-controls, with the timeline widget.
+grid to pick from. A drag across the picture steps through the frames.
+The "classic" query shows the example's own controls, with the timeline
+widget.
 
 The "url" query plays a movie, a timeline (.otio) or a bundle (.otioz)
 from any host that allows cross-origin range reads. A bundle is read

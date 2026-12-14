@@ -92,7 +92,7 @@
 }
 .tl-btn:hover { background: rgba(255, 255, 255, .1); }
 .tl-btn:active { background: rgba(255, 255, 255, .18); }
-.tl-btn:focus-visible, .tl-card:focus-visible, .tl-item:focus-visible {
+.tl-btn:focus-visible, .tl-card:focus-visible {
     outline: 2px solid var(--tl-accent);
     outline-offset: -2px;
 }
@@ -103,12 +103,14 @@
 }
 .tl-btn:disabled { opacity: .35; cursor: default; background: none; }
 .tl-title {
-    min-width: 0;
     flex: 0 1 auto;
-    padding: 0 6px 0 8px;
+    min-width: 0;
+    padding: 0 8px;
+    font-weight: 600;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
 }
-.tl-title span { overflow: hidden; text-overflow: ellipsis; }
-.tl-title svg { width: 14px; height: 14px; flex: none; }
 .tl-clip {
     flex: 1 1 0;
     min-width: 0;
@@ -121,14 +123,16 @@
 .tl-clip span { color: var(--tl-dim); font-size: 15px; margin-left: 8px; }
 .tl-clip small { color: var(--tl-faint); font-size: 11px; margin-left: 8px; }
 
-/* The samples menu and the information panel hang under the bar. */
+/* The information panel hangs under the bar. */
 .tl-drop { position: relative; height: 0; }
-.tl-menu, .tl-info {
+.tl-info {
     pointer-events: auto;
     position: absolute;
     top: 6px;
+    right: var(--tl-pad);
     box-sizing: border-box;
-    padding: 6px;
+    padding: 12px 14px;
+    min-width: 220px;
     max-width: min(360px, calc(100% - 2 * var(--tl-pad)));
     max-height: 60vh;
     overflow: auto;
@@ -136,21 +140,6 @@
     border: 1px solid var(--tl-line);
     border-radius: 10px;
 }
-.tl-menu { left: var(--tl-pad); }
-.tl-info { right: var(--tl-pad); padding: 12px 14px; min-width: 220px; }
-.tl-item {
-    display: block;
-    width: 100%;
-    padding: 8px 10px !important;
-    border-radius: 7px;
-    text-align: left;
-}
-.tl-item:hover { background: rgba(255, 255, 255, .1); }
-.tl-item[aria-current="true"] b { color: var(--tl-accent); }
-.tl-item b { display: block; font-weight: 600; }
-.tl-item small, .tl-note { display: block; color: var(--tl-dim); font-size: 12px; }
-.tl-note { padding: 8px 10px 4px 10px; }
-.tl-note a { color: inherit; }
 .tl-info dl {
     display: grid;
     grid-template-columns: auto 1fr;
