@@ -28,7 +28,7 @@ before writing new ones.
 ## Building and testing
 
 The super build builds the dependencies; tlRender is then built against
-them. The platform sections of README.md give the commands. Turn the tests
+them. docs/Building.md gives the commands for each platform. Turn the tests
 on with `-DTLRENDER_TESTS=ON`, and Python with `-DTLRENDER_PYTHON=ON`
 (Python 3.12 or newer). Then, in the build directory:
 
@@ -68,7 +68,7 @@ pixels = np.asarray(frame.layers[0].image)   # (height, width, channels)
 
 `tl.OffscreenRender` draws frames the way the viewport does, comparisons
 included, into an image you can write to a file; it works with no display
-(`SDL_VIDEO_DRIVER=offscreen` on Linux). README.md, "Python", has more,
+(`SDL_VIDEO_DRIVER=offscreen` on Linux). docs/Python.md has more,
 including playback with a `tl.Player`.
 
 ## Changing tlRender
