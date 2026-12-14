@@ -71,6 +71,11 @@ jobs:
            tlRender/etc/Web/LICENSE_ASWF_Digital_Assets.txt \
            site/player/
         cp tlRender/etc/Web/site.html site/index.html
+        cp tlRender/etc/Images/web_stem2.jpg \
+           tlRender/etc/Images/web_picchu.jpg \
+           tlRender/etc/Images/web_alab.jpg \
+           tlRender/etc/Images/web_test.jpg \
+           site/
         touch site/.nojekyll
 
     - uses: actions/upload-pages-artifact@v5

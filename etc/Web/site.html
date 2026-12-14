@@ -1,3 +1,71 @@
 <!doctype html>
-<meta http-equiv="refresh" content="0; url=player/">
-<a href="player/">player</a>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>tlRender web player</title>
+<style>
+body {
+    margin: 0;
+    padding: 32px 20px 48px 20px;
+    background: #000;
+    color: rgba(255, 255, 255, .92);
+    font: 15px/1.4 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+}
+main { max-width: 1100px; margin: 0 auto; }
+h1 { margin: 0 0 6px 0; font-size: 22px; font-weight: 600; }
+p { margin: 0 0 24px 0; color: rgba(255, 255, 255, .58); }
+p a { color: #0a84ff; }
+.cards {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(300px, 1fr));
+    gap: 20px;
+}
+.card { display: block; color: inherit; text-decoration: none; }
+.card img {
+    display: block;
+    width: 100%;
+    height: auto;
+    border-radius: 6px;
+    outline: 1px solid rgba(255, 255, 255, .12);
+}
+.card:hover img, .card:focus-visible img { outline: 2px solid #0a84ff; }
+.card b { display: block; margin-top: 10px; font-weight: 600; }
+.card span { display: block; color: rgba(255, 255, 255, .58); }
+.card small { display: block; margin-top: 4px; color: rgba(255, 255, 255, .36); font-size: 12px; }
+</style>
+<main>
+<h1>tlRender web player</h1>
+<p>The <a href="https://github.com/grizzlypeak3d/tlRender">tlRender</a>
+example player in the browser, playing movies, timelines and bundles
+with the WebCodecs API. Each of these opens in a player of its own; the
+first three are read from the
+<a href="https://dpel.aswf.io">ASWF Digital Production Example Library</a>,
+under the <a href="player/LICENSE_ASWF_Digital_Assets.txt">ASWF Digital
+Assets License</a>.</p>
+<div class="cards">
+    <a class="card" href="player/">
+        <img src="web_stem2.jpg" width="960" height="540" alt="ASC StEM2">
+        <b>ASC StEM2</b>
+        <span>A timeline of 197 clips, 2K H.264, 17 minutes</span>
+        <small>StEM2 &ndash; Copyright 2022 &ndash; American Society of Cinematographers &ndash; All rights reserved.</small>
+    </a>
+    <a class="card" href="player/?url=https://aswf-dpel-assets.s3.amazonaws.com/picchu/aws-picchu-edit-4096x2048.otioz">
+        <img src="web_picchu.jpg" width="960" height="540" alt="AWS Picchu Edit">
+        <b>AWS Picchu Edit</b>
+        <span>A bundle: 18 clips of 4K H.264 and 21 audio tracks</span>
+        <small>AWS Picchu Edit Copyright 2023 Amazon Web Services. All rights reserved.</small>
+    </a>
+    <a class="card" href="player/?url=https://aswf-dpel-assets.s3.amazonaws.com/alab-trailer/alab_mk020_final_edit.h264.otioz">
+        <img src="web_alab.jpg" width="960" height="540" alt="Netflix Animation Studios ALab">
+        <b>Netflix Animation Studios ALab</b>
+        <span>A bundle: 31 clips of HD H.264</span>
+        <small>Netflix Animation Studios ALab Copyright 2025 Netflix, Inc. All rights reserved.</small>
+    </a>
+    <a class="card" href="player/?url=test.otio">
+        <img src="web_test.jpg" width="960" height="540" alt="Test pattern">
+        <b>Test pattern</b>
+        <span>Two clips of a test movie</span>
+    </a>
+</div>
+</main>
+</html>

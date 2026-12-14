@@ -22,6 +22,11 @@ played from the library's bundle of its trailer, as it is.
     Netflix Animation Studios ALab Copyright 2025 Netflix, Inc. All
     rights reserved.
 
+The pictures of the three in etc/Images (web_stem2.jpg, web_picchu.jpg
+and web_alab.jpg), which the README and the web site show, are of the
+web player playing them: a frame of each, with the player's controls
+over it.
+
 
 ASWF Digital Assets License v1.1
 

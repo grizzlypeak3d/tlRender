@@ -20,7 +20,8 @@ if (new URLSearchParams(location.search).has('classic'))
     return;
 }
 
-// The timelines to try, from the menu. Media on another host is read
+// The files the page knows by name, which their own pages link to
+// with a "url" query (see the README): media on another host is read
 // from there, only as much as plays. The first three are from the ASWF
 // Digital Production Example Library, whose license asks for the
 // copyright notice wherever their pictures are shown, and for them to
@@ -31,30 +32,27 @@ var SAMPLES = [
     {
         name: 'ASC StEM2',
         url: 'StEM2_Web.otio',
-        note: '197 clips, 2K H.264, 17 minutes',
         copyright: 'StEM2 \u2013 Copyright 2022 \u2013 American Society of ' +
             'Cinematographers \u2013 All rights reserved.'
     },
     {
         name: 'AWS Picchu Edit',
         url: DPEL + 'picchu/aws-picchu-edit-4096x2048.otioz',
-        note: 'A bundle: 18 clips, 4K H.264, 21 audio tracks, 7 minutes',
         copyright: 'AWS Picchu Edit Copyright 2023 Amazon Web Services. ' +
             'All rights reserved.'
     },
     {
         name: 'Netflix Animation Studios ALab',
         url: DPEL + 'alab-trailer/alab_mk020_final_edit.h264.otioz',
-        note: 'A bundle: 31 clips, HD H.264, 2 minutes',
         copyright: 'Netflix Animation Studios ALab Copyright 2025 Netflix, ' +
             'Inc. All rights reserved.'
     },
     {
         name: 'Test pattern',
-        url: 'test.otio',
-        note: 'Two clips of a test movie'
+        url: 'test.otio'
     }
 ];
+// What the page plays when it is given nothing to.
 var DEFAULT_URL = SAMPLES[0].url;
 var IDLE_MS = 2600;
 // The controls' color, and the playhead's.
@@ -78,8 +76,7 @@ var ICONS = {
     zoomIn: '<path d="M10.500 3a7.500 7.500 0 0 1 5.900 12.100l4.300 4.200a1 1 0 0 1-1.400 1.400l-4.200-4.300A7.500 7.500 0 1 1 10.500 3zm0 2a5.500 5.500 0 1 0 0 11 5.500 5.500 0 0 0 0-11zm0 2a.9.900 0 0 1 .9.900v1.700h1.800a.9.900 0 0 1 0 1.800h-1.800v1.800a.9.900 0 0 1-1.800 0v-1.800H7.800a.9.900 0 0 1 0-1.800h1.800V7.900a.9.900 0 0 1 .9-.9z" fill-rule="evenodd"/>',
     fit: '<path d="M4 9V6a2 2 0 0 1 2-2h3a1 1 0 1 1 0 2H6v3a1 1 0 1 1-2 0zm11-5h3a2 2 0 0 1 2 2v3a1 1 0 1 1-2 0V6h-3a1 1 0 1 1 0-2zM5 14a1 1 0 0 1 1 1v3h3a1 1 0 1 1 0 2H6a2 2 0 0 1-2-2v-3a1 1 0 0 1 1-1zm14 0a1 1 0 0 1 1 1v3a2 2 0 0 1-2 2h-3a1 1 0 1 1 0-2h3v-3a1 1 0 0 1 1-1z"/><rect x="8.5" y="9" width="7" height="6" rx="1"/>',
     full: '<path d="M4 9V6a2 2 0 0 1 2-2h3a1 1 0 1 1 0 2H6v3a1 1 0 1 1-2 0zm11-5h3a2 2 0 0 1 2 2v3a1 1 0 1 1-2 0V6h-3a1 1 0 1 1 0-2zM5 14a1 1 0 0 1 1 1v3h3a1 1 0 1 1 0 2H6a2 2 0 0 1-2-2v-3a1 1 0 0 1 1-1zm14 0a1 1 0 0 1 1 1v3a2 2 0 0 1-2 2h-3a1 1 0 1 1 0-2h3v-3a1 1 0 0 1 1-1z"/>',
-    info: '<path d="M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zm0 2a7 7 0 1 1 0 14 7 7 0 0 1 0-14zm0 2.600a1.200 1.200 0 1 0 0 2.400 1.200 1.200 0 0 0 0-2.400zM11 11.500a1 1 0 0 1 2 0V16a1 1 0 1 1-2 0z"/>',
-    chevron: '<path d="M6.300 9.300a1 1 0 0 1 1.400 0l4.300 4.300 4.300-4.300a1 1 0 1 1 1.400 1.400l-5 5a1 1 0 0 1-1.400 0l-5-5a1 1 0 0 1 0-1.400z"/>'
+    info: '<path d="M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zm0 2a7 7 0 1 1 0 14 7 7 0 0 1 0-14zm0 2.600a1.200 1.200 0 1 0 0 2.400 1.200 1.200 0 0 0 0-2.400zM11 11.500a1 1 0 0 1 2 0V16a1 1 0 1 1-2 0z"/>'
 };
 
 function icon(name)
@@ -110,8 +107,7 @@ root.innerHTML =
     '<div class="tl-wall" id="tl-wall" hidden><div class="tl-cards" id="tl-cards"></div></div>' +
     '<div class="tl-chrome tl-top">' +
         '<div class="tl-bar">' +
-            '<button type="button" class="tl-btn tl-title" id="tl-title" aria-haspopup="true" aria-expanded="false" title="Samples">' +
-                '<span id="tl-name">tlRender</span>' + icon('chevron') + '</button>' +
+            '<div class="tl-title" id="tl-name">tlRender</div>' +
             button('tl-clips', 'grid', 'Clips (C)') +
             '<div class="tl-clip" id="tl-clip"></div>' +
             button('tl-info-btn', 'info', 'Information (I)') +
@@ -119,7 +115,6 @@ root.innerHTML =
             button('tl-full', 'full', 'Full screen (F)') +
         '</div>' +
         '<div class="tl-drop">' +
-            '<div class="tl-menu" id="tl-menu" hidden></div>' +
             '<div class="tl-info" id="tl-info" hidden></div>' +
         '</div>' +
     '</div>' +
@@ -153,9 +148,9 @@ document.body.appendChild(root);
 
 function $(id) { return document.getElementById(id); }
 var el = {
-    status: $('tl-status'), big: $('tl-big'), title: $('tl-title'),
+    status: $('tl-status'), big: $('tl-big'),
     name: $('tl-name'), clip: $('tl-clip'), infoBtn: $('tl-info-btn'),
-    fit: $('tl-fit'), full: $('tl-full'), menu: $('tl-menu'),
+    fit: $('tl-fit'), full: $('tl-full'),
     info: $('tl-info'), wall: $('tl-wall'), cards: $('tl-cards'),
     strip: $('tl-strip'), tip: $('tl-tip'), clips: $('tl-clips'),
     prevClip: $('tl-prev-clip'), nextClip: $('tl-next-clip'),
@@ -1419,7 +1414,7 @@ el.volume.addEventListener('input', function() {
 el.volume.addEventListener('change', function() { el.volume.blur(); });
 
 //
-// The samples menu and the information panel.
+// The information panel.
 //
 
 function currentUrl()
@@ -1441,47 +1436,10 @@ function currentSample()
     return null;
 }
 
-function buildMenu()
-{
-    var url = currentUrl();
-    var html = '';
-    SAMPLES.forEach(function(sample, i) {
-        html += '<button type="button" class="tl-item" data-i="' + i + '"' +
-            (sample.url === url ? ' aria-current="true"' : '') + '><b>' +
-            escapeHtml(sample.name) + '</b><small>' + escapeHtml(sample.note) +
-            '</small>' + (sample.copyright ? '<small>' +
-            escapeHtml(sample.copyright) + '</small>' : '') + '</button>';
-    });
-    html += '<div class="tl-note">The first three are read from the ' +
-        '<a href="https://dpel.aswf.io" target="_blank" rel="noopener">ASWF Digital ' +
-        'Production Example Library</a>. A &ldquo;url&rdquo; query plays a movie, a ' +
-        'timeline or a bundle from any host that allows it.</div>';
-    el.menu.innerHTML = html;
-    Array.prototype.forEach.call(el.menu.querySelectorAll('.tl-item'), function(item) {
-        item.addEventListener('click', function() {
-            var sample = SAMPLES[parseInt(item.getAttribute('data-i'))];
-            var next = new URL(location.href);
-            // The page's own queries stay; the application's start again.
-            var keep = ['mem', 'grow', 'pool', 'wait', 'reload'];
-            Array.from(next.searchParams.keys()).forEach(function(key) {
-                if (keep.indexOf(key) < 0)
-                {
-                    next.searchParams.delete(key);
-                }
-            });
-            next.searchParams.set('url', sample.url);
-            location.href = next.toString();
-        });
-    });
-}
-
 function setPopup(which)
 {
-    var menu = 'menu' === which && el.menu.hidden;
     var info = 'info' === which && el.info.hidden;
-    el.menu.hidden = !menu;
     el.info.hidden = !info;
-    el.title.setAttribute('aria-expanded', menu ? 'true' : 'false');
     el.infoBtn.setAttribute('aria-pressed', info ? 'true' : 'false');
     if (info)
     {
@@ -1549,21 +1507,12 @@ function drawInfo()
         'zooms.</p>';
 }
 
-clicked(el.title, function() { setPopup('menu'); });
 clicked(el.infoBtn, function() { setPopup('info'); });
-document.addEventListener('pointerdown', function(event) {
-    // A press anywhere else puts the menu away.
-    if (!el.menu.hidden && !el.menu.contains(event.target) &&
-        !el.title.contains(event.target))
-    {
-        setPopup(null);
-    }
-}, true);
 
 //
 // Fading. The bars are shown by any movement, press or key, and go
 // after a few quiet seconds of playing -- not while stopped, nor while
-// the pointer is on them or a menu or the clips are open.
+// the pointer is on them or the clips are open.
 //
 
 var idleTimer = 0;
@@ -1572,7 +1521,7 @@ var overChrome = false;
 function sleep()
 {
     if (state.open && state.playback && !overChrome && !state.scrubbing &&
-        el.menu.hidden && el.wall.hidden)
+        el.wall.hidden)
     {
         root.classList.add('tl-idle');
         document.body.classList.add('tl-hide-cursor');
@@ -1595,7 +1544,7 @@ function wake()
 function isIdle() { return root.classList.contains('tl-idle'); }
 
 Array.prototype.forEach.call(
-    root.querySelectorAll('.tl-bar, .tl-menu, .tl-info'),
+    root.querySelectorAll('.tl-bar, .tl-info'),
     function(element) {
         element.addEventListener('pointerenter', function(event) {
             overChrome = 'mouse' === event.pointerType;
@@ -1718,7 +1667,7 @@ globalThis.tlUI = {
         el.status.hidden = false;
         el.status.className = 'tl-status tl-error';
         el.status.textContent = text;
-        el.name.textContent = 'Samples';
+        el.name.textContent = 'tlRender';
     },
 
     time: function(seconds) {
@@ -1825,6 +1774,5 @@ globalThis.tlUI = {
     }
 };
 
-buildMenu();
 wake();
 })();
