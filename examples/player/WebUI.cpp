@@ -249,6 +249,13 @@ struct WebUI::Private
     std::shared_ptr<ftk::Timer> statsTimer;
 
     std::shared_ptr<ftk::Observer<OTIO_NS::RationalTime> > timeObserver;
+    //! The frames shown, watched for one that is earlier than the one
+    //! before it while playing forwards: a hitch backwards, counted
+    //! for the page's information panel. A step back of a second or
+    //! more is a seek or the loop, not a hitch.
+    std::shared_ptr<ftk::ListObserver<tl::VideoFrame> > videoObserver;
+    double shownLast = -1.0;
+    size_t shownBackwards = 0;
     std::shared_ptr<ftk::Observer<tl::Playback> > playbackObserver;
     std::shared_ptr<ftk::Observer<float> > volumeObserver;
     std::shared_ptr<ftk::Observer<bool> > muteObserver;
@@ -363,6 +370,23 @@ void WebUI::setPlayer(const std::shared_ptr<tl::Player>& player)
         {
             EM_ASM({ tlUI.time($0); }, pp->toSeconds(value));
         });
+    p.videoObserver = ftk::ListObserver<tl::VideoFrame>::create(
+        player->observeCurrentVideo(),
+        [pp](const std::vector<tl::VideoFrame>& value)
+        {
+            if (!value.empty())
+            {
+                const double seconds = pp->toSeconds(value.front().time);
+                if (tl::Playback::Forward == pp->player->getPlayback() &&
+                    pp->shownLast >= 0.0 &&
+                    seconds < pp->shownLast &&
+                    pp->shownLast - seconds < 1.0)
+                {
+                    ++pp->shownBackwards;
+                }
+                pp->shownLast = seconds;
+            }
+        });
     p.playbackObserver = ftk::Observer<tl::Playback>::create(
         player->observePlayback(),
         [](tl::Playback value)
@@ -454,9 +478,10 @@ void WebUI::setPlayer(const std::shared_ptr<tl::Player>& player)
             [pp]
             {
                 EM_ASM(
-                    { tlUI.stats($0, $1); },
+                    { tlUI.stats($0, $1, $2); },
                     pp->player->getActualSpeed(),
-                    static_cast<double>(pp->player->getDroppedFrames()));
+                    static_cast<double>(pp->player->getDroppedFrames()),
+                    static_cast<double>(pp->shownBackwards));
             });
     }
 }

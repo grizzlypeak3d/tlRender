@@ -582,6 +582,24 @@ int main(int argc, char** argv)
                         const bool small = mobile || memoryMB <= 512;
                         playerOptions.cache.videoGB = small ? .1F : .25F;
                         playerOptions.cache.audioGB = small ? .05F : .1F;
+                        // The sound is cached by how far ahead it is
+                        // read, not by how much fits: it is read from a
+                        // server, and what fits in a tenth of a
+                        // gigabyte is nine minutes of it. Opening an
+                        // edit read the sound of all of it, hundreds of
+                        // megabytes that the picture's reads waited
+                        // behind.
+                        const auto& audioInfo =
+                            open->timeline->getIOInfo().audio;
+                        if (audioInfo.isValid())
+                        {
+                            const float seconds = small ? 6.F : 10.F;
+                            playerOptions.cache.audioGB = std::min(
+                                playerOptions.cache.audioGB,
+                                seconds * audioInfo.sampleRate *
+                                    audioInfo.getByteCount() /
+                                    static_cast<float>(ftk::gigabyte));
+                        }
 #endif
                         open->player = tl::Player::create(
                             context, open->timeline, playerOptions);

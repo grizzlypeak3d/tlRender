@@ -156,6 +156,18 @@ namespace tl
                         var i32 = new Int32Array(wasmMemory.buffer, d.ctrl, 20);
                         var f64 = new Float64Array(wasmMemory.buffer, d.ctrl, 10);
                         var id = 0;
+                        if (d.seq !== Atomics.load(i32, 0))
+                        {
+                            // The reader gave up waiting for this frame
+                            // and has asked for another: written now, it
+                            // would be taken for the answer to that one,
+                            // an earlier picture at a later time.
+                            if (d.frame)
+                            {
+                                d.frame.close();
+                            }
+                            return;
+                        }
                         if (d.frame)
                         {
                             var gl = typeof GLctx !== 'undefined' ? GLctx : null;
