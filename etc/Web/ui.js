@@ -1526,6 +1526,11 @@ function drawInfo()
             // A frame shown after a later one.
             row('Frames out of order', state.backwards);
         }
+        if (state.late)
+        {
+            // A frame held for more than a frame and a half.
+            row('Frames held long', state.late);
+        }
         var cached = 0;
         for (var i = 0; i + 1 < state.cache.length; i += 2)
         {
@@ -1757,10 +1762,11 @@ globalThis.tlUI = {
         state.cache = ranges;
     },
 
-    stats: function(speed, dropped, backwards) {
+    stats: function(speed, dropped, backwards, late) {
         state.speed = speed;
         state.dropped = dropped;
         state.backwards = backwards || 0;
+        state.late = late || 0;
         drawInfo();
     },
 
