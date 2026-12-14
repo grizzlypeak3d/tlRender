@@ -41,15 +41,26 @@ if(EMSCRIPTEN)
     # The page's controls and the decode worker; mp4box.js is the
     # demuxer the worker loads, and the coi service worker supplies the
     # isolation headers on hosts that cannot send them.
-    add_custom_command(TARGET player POST_BUILD
+    # A target of its own, not a step after the link: a change to one of
+    # these alone is copied too, where the link has nothing to do.
+    set(playerWebFiles
+        ${PROJECT_SOURCE_DIR}/lib/tlRender/IO/WebCodecsWorker.js
+        ${PROJECT_SOURCE_DIR}/etc/Web/ui.css
+        ${PROJECT_SOURCE_DIR}/etc/Web/ui.js
+        ${PROJECT_SOURCE_DIR}/etc/Web/mp4box.all.min.js
+        ${PROJECT_SOURCE_DIR}/etc/Web/coi-serviceworker.js
+        ${PROJECT_SOURCE_DIR}/etc/Web/test.mp4
+        ${PROJECT_SOURCE_DIR}/etc/Web/test.otio
+        ${PROJECT_SOURCE_DIR}/etc/Web/StEM2_Web.otio)
+    add_custom_command(
+        OUTPUT ${CMAKE_CURRENT_BINARY_DIR}/playerWebFiles.stamp
         COMMAND ${CMAKE_COMMAND} -E copy_if_different
-            ${PROJECT_SOURCE_DIR}/lib/tlRender/IO/WebCodecsWorker.js
-            ${PROJECT_SOURCE_DIR}/etc/Web/ui.css
-            ${PROJECT_SOURCE_DIR}/etc/Web/ui.js
-            ${PROJECT_SOURCE_DIR}/etc/Web/mp4box.all.min.js
-            ${PROJECT_SOURCE_DIR}/etc/Web/coi-serviceworker.js
-            ${PROJECT_SOURCE_DIR}/etc/Web/test.mp4
-            ${PROJECT_SOURCE_DIR}/etc/Web/test.otio
-            ${PROJECT_SOURCE_DIR}/etc/Web/StEM2_Web.otio
-            $<TARGET_FILE_DIR:player>)
+            ${playerWebFiles}
+            $<TARGET_FILE_DIR:player>
+        COMMAND ${CMAKE_COMMAND} -E touch
+            ${CMAKE_CURRENT_BINARY_DIR}/playerWebFiles.stamp
+        DEPENDS ${playerWebFiles})
+    add_custom_target(playerWebFiles ALL
+        DEPENDS ${CMAKE_CURRENT_BINARY_DIR}/playerWebFiles.stamp)
+    add_dependencies(player playerWebFiles)
 endif()
