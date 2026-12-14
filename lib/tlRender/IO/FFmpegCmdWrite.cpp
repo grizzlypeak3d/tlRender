@@ -9,6 +9,8 @@
 #include <ftk/Core/LogSystem.h>
 #include <ftk/Core/String.h>
 
+#include <algorithm>
+#include <map>
 #include <sstream>
 
 namespace tl
@@ -39,6 +41,11 @@ namespace tl
 
         const std::vector<WritePreset>& getWritePresets()
         {
+            // The quality settings are the guidelines': the encoders' own
+            // defaults are lower than review wants. The pixel format is
+            // not: the guidelines prefer ten bits, and these are eight,
+            // which is what plays everywhere.
+            //
             // References:
             // https://academysoftwarefoundation.github.io/EncodingGuidelines/
             static const std::vector<WritePreset> presets =
@@ -47,17 +54,238 @@ namespace tl
                     { "-codec:v", "libx264", "-preset", "slow", "-crf", "18",
                       "-pix_fmt", "yuv420p", "-movflags", "+faststart" } },
                 { "H.265",
-                    { "-codec:v", "libx265", "-preset", "medium", "-crf", "20",
+                    { "-codec:v", "libx265", "-preset", "slow", "-crf", "22",
                       "-pix_fmt", "yuv420p", "-tag:v", "hvc1",
                       "-movflags", "+faststart" } },
                 { "VP9",
-                    { "-codec:v", "libvpx-vp9", "-crf", "31", "-b:v", "0",
+                    { "-codec:v", "libvpx-vp9", "-crf", "22", "-b:v", "0",
+                      "-quality", "good", "-cpu-used", "2", "-row-mt", "1",
                       "-pix_fmt", "yuv420p" } },
                 { "AV1",
-                    { "-codec:v", "libsvtav1", "-crf", "35",
+                    { "-codec:v", "libsvtav1", "-crf", "18", "-preset", "5",
                       "-pix_fmt", "yuv420p" } }
             };
             return presets;
+        }
+
+        namespace
+        {
+            bool startsWith(const std::string& value, const std::string& prefix)
+            {
+                return 0 == value.compare(0, prefix.size(), prefix);
+            }
+
+            //! The planar format the conversion is asked for, which the
+            //! application repacks into the encoder's where that is not
+            //! planar: zscale gives planar formats only, and asked for
+            //! another leaves the conversion to the scale filter after it.
+            std::string getPlanarFormat(const std::string& value)
+            {
+                static const std::map<std::string, std::string> formats =
+                {
+                    { "nv12", "yuv420p" },
+                    { "nv21", "yuv420p" },
+                    { "nv16", "yuv422p" },
+                    { "nv24", "yuv444p" },
+                    { "uyvy422", "yuv422p" },
+                    { "yuyv422", "yuv422p" },
+                    { "p010le", "yuv420p10le" },
+                    { "p012le", "yuv420p12le" },
+                    { "p016le", "yuv420p16le" },
+                    { "p210le", "yuv422p10le" },
+                    { "p212le", "yuv422p12le" },
+                    { "p216le", "yuv422p16le" },
+                    { "p410le", "yuv444p10le" },
+                    { "p412le", "yuv444p12le" },
+                    { "p416le", "yuv444p16le" }
+                };
+                const auto i = formats.find(value);
+                return i != formats.end() ? i->second : value;
+            }
+
+            //! Whether a pixel format is YUV: the conversion is for these,
+            //! and RGB and gray are written as they are.
+            bool isYUVFormat(const std::string& value)
+            {
+                return startsWith(getPlanarFormat(value), "yuv");
+            }
+
+            //! How many luma samples a chroma sample of a pixel format
+            //! covers, across and down.
+            void getSubsampling(const std::string& value, int& w, int& h)
+            {
+                w = 1;
+                h = 1;
+                const std::string planar = getPlanarFormat(value);
+                if (startsWith(planar, "yuv420") || startsWith(planar, "yuvj420") ||
+                    startsWith(planar, "yuva420"))
+                {
+                    w = 2;
+                    h = 2;
+                }
+                else if (startsWith(planar, "yuv422") || startsWith(planar, "yuvj422") ||
+                    startsWith(planar, "yuva422"))
+                {
+                    w = 2;
+                }
+                else if (startsWith(planar, "yuv411") || startsWith(planar, "yuvj411"))
+                {
+                    w = 4;
+                }
+                else if (startsWith(planar, "yuv440") || startsWith(planar, "yuvj440"))
+                {
+                    h = 2;
+                }
+                else if (startsWith(planar, "yuv410"))
+                {
+                    w = 4;
+                    h = 4;
+                }
+            }
+
+            //! Whether a pixel format is 8-bit: a planar name that ends at
+            //! the "p", with no depth after it.
+            bool is8Bit(const std::string& value)
+            {
+                const std::string planar = getPlanarFormat(value);
+                return !planar.empty() && 'p' == planar.back();
+            }
+        }
+
+        std::vector<std::string> getWriteColorArgs(const WriteColor& value)
+        {
+            std::vector<std::string> out;
+            const std::string setparams =
+                (!value.primaries.empty() ? ":color_primaries=" + value.primaries : std::string()) +
+                (!value.transfer.empty() ? ":color_trc=" + value.transfer : std::string());
+            const auto flags = [&out, &value]
+            {
+                if (!value.primaries.empty())
+                {
+                    out.push_back("-color_primaries");
+                    out.push_back(value.primaries);
+                }
+                if (!value.transfer.empty())
+                {
+                    out.push_back("-color_trc");
+                    out.push_back(value.transfer);
+                }
+            };
+            if (!value.pixelFormat.empty() && !isYUVFormat(value.pixelFormat))
+            {
+                // Not YUV: nothing to convert, and no matrix to name.
+                if (!setparams.empty())
+                {
+                    out.push_back("-vf");
+                    out.push_back("setparams=" + setparams.substr(1));
+                }
+                flags();
+                return out;
+            }
+
+            // JPEG's pixel formats are full range, and JPEG's chroma is
+            // centered, with no way to say otherwise.
+            const bool full = startsWith(value.pixelFormat, "yuvj");
+            int w = 1;
+            int h = 1;
+            getSubsampling(value.pixelFormat, w, h);
+            const bool centered =
+                full || "mjpeg" == value.codec || "ljpeg" == value.codec;
+
+            // What zscale calls the matrix, where it has it.
+            static const std::map<std::string, std::string> zscaleMatrices =
+            {
+                { "bt709", "709" },
+                { "bt470bg", "470bg" },
+                { "smpte170m", "170m" },
+                { "bt2020nc", "2020_ncl" },
+                { "bt2020c", "2020_cl" }
+            };
+            // And what scale does: the two BT.601 ones are one to it.
+            static const std::map<std::string, std::string> scaleMatrices =
+            {
+                { "bt709", "bt709" },
+                { "bt470bg", "bt601" },
+                { "smpte170m", "bt601" },
+                { "bt2020nc", "bt2020" },
+                { "bt2020c", "bt2020" }
+            };
+            const std::string range = full ? "pc" : "tv";
+            std::string filter;
+            const auto zscaleMatrix = zscaleMatrices.find(value.matrix);
+            const auto scaleMatrix = scaleMatrices.find(value.matrix);
+            if (value.zscale && zscaleMatrix != zscaleMatrices.end())
+            {
+                filter =
+                    "zscale=matrix=" + zscaleMatrix->second +
+                    ":range=" + (full ? "full" : "limited") +
+                    ":filter=lanczos";
+                if (centered && (w > 1 || h > 1))
+                {
+                    filter += ":chromal=center";
+                }
+                else if (w > 1 && h > 1)
+                {
+                    // Where zscale puts the chroma unasked, said as well:
+                    // the frames then carry it, and a container that
+                    // records one records this rather than a guess (VP9 in
+                    // MP4 is otherwise marked as the top left). Not for
+                    // 4:2:2, where "left" is recorded as a 4:2:0 position.
+                    filter += ":chromal=left";
+                }
+                if (value.input16 && is8Bit(value.pixelFormat))
+                {
+                    filter += ":dither=random";
+                }
+                if (!value.pixelFormat.empty())
+                {
+                    filter += ",format=" + getPlanarFormat(value.pixelFormat);
+                }
+                if (!setparams.empty())
+                {
+                    filter += ",setparams=" + setparams.substr(1);
+                }
+            }
+            else if (scaleMatrix != scaleMatrices.end())
+            {
+                filter =
+                    "scale=out_color_matrix=" + scaleMatrix->second +
+                    ":out_range=" + range;
+                if (!centered && (w > 1 || h > 1))
+                {
+                    // On the luma sample across, and for 4:2:0 between the
+                    // rows, made from every pixel rather than from pairs.
+                    filter += ":out_h_chr_pos=0";
+                    if (h > 1)
+                    {
+                        filter += ":out_v_chr_pos=128";
+                    }
+                    filter += ":flags=bicubic+accurate_rnd+full_chroma_inp";
+                }
+                // The matrix and range as well: before FFmpeg 7 the scale
+                // filter does not say what it made.
+                filter +=
+                    ",setparams=colorspace=" + value.matrix +
+                    ":range=" + range + setparams;
+            }
+            else if (!setparams.empty())
+            {
+                filter = "setparams=" + setparams.substr(1);
+            }
+            if (!filter.empty())
+            {
+                out.push_back("-vf");
+                out.push_back(filter);
+            }
+            out.push_back("-color_range");
+            out.push_back(range);
+            if (!value.matrix.empty())
+            {
+                out.push_back("-colorspace");
+                out.push_back(value.matrix);
+            }
+            flags();
+            return out;
         }
 
         struct Write::Private
@@ -116,72 +344,84 @@ namespace tl
             }
             cmd.push_back("-i");
             cmd.push_back("pipe:0");
-            const size_t inputEnd = cmd.size();
 
             // The encoding arguments: a preset by name, then whatever extra
-            // arguments the caller adds. The tags carry the display colour
-            // encoding as FFmpeg's own names, so they pass straight through
-            // and this path stamps files the way the library writer does.
+            // arguments the caller adds, which come last on the command
+            // line and so are the ones kept where they say the same thing.
             const auto& presets = getWritePresets();
             std::string presetName = presets.front().name;
             if (auto i = options.find("FFmpeg/WritePreset"); i != options.end())
             {
                 presetName = i->second;
             }
+            std::vector<std::string> presetArgs;
             for (const auto& preset : presets)
             {
                 if (preset.name == presetName)
                 {
-                    cmd.insert(cmd.end(), preset.args.begin(), preset.args.end());
+                    presetArgs = preset.args;
                     break;
                 }
             }
+            std::vector<std::string> extraArgs;
+            if (auto i = options.find("FFmpeg/WriteArgs"); i != options.end())
+            {
+                extraArgs = ftk::split(i->second, ' ');
+            }
+            cmd.insert(cmd.end(), presetArgs.begin(), presetArgs.end());
+
+            // The conversion to YUV and what the file is said to be. The
+            // tags carry the display's color encoding as FFmpeg's own
+            // names. The matrix is the one a reader takes for the file --
+            // the one the tags name, or else the one it guesses from the
+            // size, as the library reader does. Left to itself the command
+            // line converts with BT.601 and says nothing, which a reader
+            // takes for BT.709 above standard definition.
+            WriteColor color;
             if (auto i = info.tags.find("Color Primaries"); i != info.tags.end())
             {
-                cmd.push_back("-color_primaries");
-                cmd.push_back(i->second);
+                color.primaries = i->second;
             }
             if (auto i = info.tags.find("Color Transfer"); i != info.tags.end())
             {
-                cmd.push_back("-color_trc");
-                cmd.push_back(i->second);
+                color.transfer = i->second;
             }
-            // Converted with the matrix a reader takes for the file -- the
-            // one the tags name, or else the one it guesses from the size,
-            // as the library reader does -- and stamped with it. Left to
-            // itself the command line converts with BT.601 and says nothing,
-            // which a reader takes for BT.709 above standard definition.
-            std::string matrix;
             if (auto i = info.tags.find("Color Matrix"); i != info.tags.end())
             {
-                matrix = i->second;
+                color.matrix = i->second;
             }
             else
             {
-                matrix = imageInfo.size.w >= 1280 || imageInfo.size.h > 576 ?
+                color.matrix = imageInfo.size.w >= 1280 || imageInfo.size.h > 576 ?
                     "bt709" :
                     "smpte170m";
             }
-            cmd.push_back("-colorspace");
-            cmd.push_back(matrix);
-            std::string scaleMatrix;
-            if ("bt709" == matrix)
+            for (const auto* args : { &presetArgs, &extraArgs })
             {
-                scaleMatrix = "bt709";
+                for (size_t i = 0; i + 1 < args->size(); ++i)
+                {
+                    const std::string& arg = (*args)[i];
+                    if ("-pix_fmt" == arg)
+                    {
+                        color.pixelFormat = (*args)[i + 1];
+                    }
+                    else if ("-codec:v" == arg || "-c:v" == arg || "-vcodec" == arg)
+                    {
+                        color.codec = (*args)[i + 1];
+                    }
+                }
             }
-            else if ("bt470bg" == matrix || "smpte170m" == matrix)
+            color.input16 =
+                ftk::ImageType::L_U16 == imageInfo.type ||
+                ftk::ImageType::RGB_U16 == imageInfo.type ||
+                ftk::ImageType::RGBA_U16 == imageInfo.type;
             {
-                scaleMatrix = "bt601";
+                const auto filters = getFilters(options, logSystem);
+                color.zscale =
+                    std::find(filters.begin(), filters.end(), "zscale") != filters.end();
             }
-            else if ("bt2020nc" == matrix || "bt2020c" == matrix)
-            {
-                scaleMatrix = "bt2020";
-            }
-            if (!scaleMatrix.empty())
-            {
-                cmd.push_back("-vf");
-                cmd.push_back("scale=out_color_matrix=" + scaleMatrix + ":out_range=tv");
-            }
+            const auto colorArgs = getWriteColorArgs(color);
+            cmd.insert(cmd.end(), colorArgs.begin(), colorArgs.end());
             // The start timecode, as the library writer gives it: a timecode
             // track in MP4 and QuickTime, a tag in Matroska and WebM (DJV
             // #996).
@@ -190,13 +430,7 @@ namespace tl
                 cmd.push_back("-timecode");
                 cmd.push_back(i->second);
             }
-            if (auto i = options.find("FFmpeg/WriteArgs"); i != options.end())
-            {
-                for (const auto& arg : ftk::split(i->second, ' '))
-                {
-                    cmd.push_back(arg);
-                }
-            }
+            cmd.insert(cmd.end(), extraArgs.begin(), extraArgs.end());
             cmd.push_back(path.get());
 
             // Subsampled chroma covers the pixels in pairs (or fours), so the
@@ -207,38 +441,10 @@ namespace tl
             // own message. The output pixel format is the last one named
             // after the input, by the preset or the extra arguments.
             {
-                std::string pixFmt;
-                for (size_t i = inputEnd; i + 1 < cmd.size(); ++i)
-                {
-                    if ("-pix_fmt" == cmd[i])
-                    {
-                        pixFmt = cmd[i + 1];
-                    }
-                }
+                const std::string& pixFmt = color.pixelFormat;
                 int w = 1;
                 int h = 1;
-                if (0 == pixFmt.find("yuv420") || 0 == pixFmt.find("yuvj420") ||
-                    0 == pixFmt.find("nv12") || 0 == pixFmt.find("nv21") ||
-                    0 == pixFmt.find("p010") || 0 == pixFmt.find("p016"))
-                {
-                    w = 2;
-                    h = 2;
-                }
-                else if (0 == pixFmt.find("yuv422") || 0 == pixFmt.find("yuvj422") ||
-                    0 == pixFmt.find("nv16") || 0 == pixFmt.find("uyvy") ||
-                    0 == pixFmt.find("yuyv") || 0 == pixFmt.find("p210") ||
-                    0 == pixFmt.find("p216"))
-                {
-                    w = 2;
-                }
-                else if (0 == pixFmt.find("yuv411"))
-                {
-                    w = 4;
-                }
-                else if (0 == pixFmt.find("yuv440"))
-                {
-                    h = 2;
-                }
+                getSubsampling(pixFmt, w, h);
                 if (imageInfo.size.w % w || imageInfo.size.h % h)
                 {
                     throw std::runtime_error(ftk::Format(

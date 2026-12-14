@@ -135,6 +135,50 @@ namespace tl
         //! Get the video encoding presets.
         TL_IO_API const std::vector<WritePreset>& getWritePresets();
 
+        //! What the command line writer converts the frames to and
+        //! describes the file as.
+        struct TL_IO_API_TYPE WriteColor
+        {
+            //! The YUV matrix, by FFmpeg's name: "bt709".
+            std::string matrix;
+            //! The primaries and transfer function, by FFmpeg's names.
+            //! Empty when the caller has not said what the pixels are.
+            std::string primaries;
+            std::string transfer;
+            //! The pixel format and the encoder the file is written with.
+            std::string pixelFormat;
+            std::string codec;
+            //! Whether the frames given to the application are 16-bit.
+            bool        input16 = false;
+            //! Whether the application has the zscale filter.
+            bool        zscale  = false;
+        };
+
+        //! Get the arguments that convert the frames to YUV and say what
+        //! the result is, after the Academy Software Foundation encoding
+        //! guidelines:
+        //!
+        //! * The conversion is done by the zscale filter where the
+        //!   application has it. The scale filter writes white three
+        //!   levels high in ten bits from a 16-bit picture; it is used
+        //!   only where there is no zscale.
+        //! * The chroma of 4:2:2 and 4:2:0 is put on the left luma sample
+        //!   of each pair, where readers take it to be, and centered for
+        //!   JPEG.
+        //! * The primaries and transfer function are set on the frames,
+        //!   with setparams: from FFmpeg 7.1 the flags that name them are
+        //!   ignored, and a file written with the flags alone says
+        //!   nothing.
+        //! * An 8-bit file from a 16-bit picture is dithered, as the scale
+        //!   filter does without being asked, so that gradients do not
+        //!   band.
+        //!
+        //! References:
+        //! * https://academysoftwarefoundation.github.io/EncodingGuidelines/FFmpegChanges.html
+        //! * https://academysoftwarefoundation.github.io/EncodingGuidelines/EncodeZscale.html
+        //! * https://academysoftwarefoundation.github.io/EncodingGuidelines/ChromaSiting.html
+        TL_IO_API std::vector<std::string> getWriteColorArgs(const WriteColor&);
+
         //! FFmpeg command line video writer. Video only: the frames stream
         //! to the process as raw video, and the process encodes and writes
         //! the file -- so the encoders are the user's, not this build's.
@@ -182,6 +226,13 @@ namespace tl
         //! so the list is kept for each path once found; with none found it
         //! is asked again, for an application installed since.
         TL_IO_API std::vector<std::string> getEncoders(
+            const IOOptions&,
+            const std::shared_ptr<ftk::LogSystem>&);
+
+        //! Get the names of the command line application's filters, or
+        //! nothing when there is none to ask. Kept for each path, as the
+        //! encoders are.
+        TL_IO_API std::vector<std::string> getFilters(
             const IOOptions&,
             const std::shared_ptr<ftk::LogSystem>&);
 

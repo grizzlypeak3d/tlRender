@@ -46,6 +46,8 @@ namespace tl
             void _decoderLimit();
             void _packedRows();
             void _conversionEdges();
+            void _chromaSiting();
+            void _writeColorArgs();
             // Members rather than free helpers so they can report a
             // failed check, which goes through the test.
             void write(

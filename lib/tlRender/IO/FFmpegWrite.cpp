@@ -49,6 +49,9 @@ namespace tl
             //! from frame to frame while it fits.
             bool quantize = false;
             std::vector<uint8_t> quantizeRGB;
+            //! Where the chroma of a 4:2:2 or 4:2:0 file is put.
+            bool chromaSubsampled = false;
+            ftk::ChromaLocation chromaLocation = ftk::ChromaLocation::Left;
             //! Sixteen bit RGB on its way to YUV; see writeVideo().
             bool rescale16 = false;
             std::vector<uint16_t> rescale16Data;
@@ -236,9 +239,12 @@ namespace tl
                     { { "FFmpeg/Codec", "cfhd" } },
                     false,
                     { ".mov" } },
+                // The quality and speed the Academy Software Foundation
+                // encoding guidelines give: the encoder's own default, 35,
+                // is lower than review wants.
                 { "AV1",
                     { { "FFmpeg/Codec", "libsvtav1" },
-                      { "FFmpeg/CodecOptions", "crf=35" } },
+                      { "FFmpeg/CodecOptions", "crf=18 preset=5" } },
                     false,
                     { ".mp4", ".mkv", ".webm" } },
                 // For where a movie cannot go: reference boards, design
@@ -457,6 +463,22 @@ namespace tl
                     p.avCodecContext->pix_fmt) ?
                     AVCOL_RANGE_JPEG :
                     AVCOL_RANGE_MPEG;
+                // Where the chroma of 4:2:2 and 4:2:0 is put, and said to
+                // be where the stream or the container has somewhere to say
+                // it: where a reader takes it to be when nothing is said
+                // (see toChromaLocation()), which is on the left luma
+                // sample of each pair. JPEG is the exception, centered
+                // whatever its pixel format, with no way to say otherwise.
+                if (outputDesc->log2_chroma_w > 0 || outputDesc->log2_chroma_h > 0)
+                {
+                    p.chromaLocation =
+                        (AV_CODEC_ID_MJPEG == avCodec->id || AV_CODEC_ID_LJPEG == avCodec->id) ?
+                        ftk::ChromaLocation::Center :
+                        toChromaLocation(AVCHROMA_LOC_UNSPECIFIED, p.avCodecContext->pix_fmt);
+                    p.chromaSubsampled = true;
+                    p.avCodecContext->chroma_sample_location =
+                        fromChromaLocation(p.chromaLocation);
+                }
             }
 
             // Codec-private options, e.g. "profile=hq" for ProRes: what the
@@ -498,6 +520,20 @@ namespace tl
                 const double bpp = "hevc_videotoolbox" == codecName ? .2 : .3;
                 p.avCodecContext->bit_rate = static_cast<int64_t>(
                     videoInfo.size.w * static_cast<double>(videoInfo.size.h) * fps * bpp);
+            }
+            // Motion JPEG at a fixed quality, its best, when nothing else
+            // is asked for, which is what the Academy Software Foundation
+            // encoding guidelines give. Left alone the encoder aims at a
+            // bit rate that a picture of any size overruns; it ends up at
+            // the same quality, but only after the first frame, which came
+            // out about five decibels below the rest.
+            if (AV_CODEC_ID_MJPEG == avCodec->id &&
+                !av_dict_get(avCodecOptions, "b", nullptr, 0) &&
+                !av_dict_get(avCodecOptions, "global_quality", nullptr, 0) &&
+                !av_dict_get(avCodecOptions, "qscale", nullptr, 0))
+            {
+                p.avCodecContext->flags |= AV_CODEC_FLAG_QSCALE;
+                p.avCodecContext->global_quality = FF_QP2LAMBDA * 2;
             }
             // HEVC as "hvc1", which is the tag QuickTime and iOS play; the
             // muxers otherwise write "hev1", which they do not.
@@ -833,7 +869,29 @@ namespace tl
                 "dst_format",
                 p.quantize ? AV_PIX_FMT_RGB24 : p.avCodecContext->pix_fmt,
                 AV_OPT_SEARCH_CHILDREN);
-            r = av_opt_set_int(p.swsContext, "sws_flags", swsWriteFlags, AV_OPT_SEARCH_CHILDREN);
+            int swsFlags = swsWriteFlags;
+            if (p.chromaSubsampled && !p.quantize &&
+                p.chromaLocation != ftk::ChromaLocation::Center)
+            {
+                // Chroma on the luma sample rather than between two, which
+                // is where the scaler puts it left alone: half a pixel to
+                // the right of where every reader of 4:2:2, and of 4:2:0
+                // H.264, HEVC and AV1, takes it to be. The scaler also has
+                // to be told to make it from every pixel of the picture:
+                // from packed RGB it otherwise averages the pixels in pairs
+                // first, and a pair has no left.
+                int h = 0;
+                int v = 0;
+                getSwsChromaPos(p.chromaLocation, h, v);
+                r = av_opt_set_int(p.swsContext, "dst_h_chr_pos", h, AV_OPT_SEARCH_CHILDREN);
+                const AVPixFmtDescriptor* desc = av_pix_fmt_desc_get(p.avCodecContext->pix_fmt);
+                if (desc && desc->log2_chroma_h > 0)
+                {
+                    r = av_opt_set_int(p.swsContext, "dst_v_chr_pos", v, AV_OPT_SEARCH_CHILDREN);
+                }
+                swsFlags |= SWS_FULL_CHR_H_INP;
+            }
+            r = av_opt_set_int(p.swsContext, "sws_flags", swsFlags, AV_OPT_SEARCH_CHILDREN);
             r = av_opt_set_int(p.swsContext, "threads", 0, AV_OPT_SEARCH_CHILDREN);
             r = sws_init_context(p.swsContext, nullptr, nullptr);
             if (r < 0)
@@ -1177,6 +1235,17 @@ namespace tl
             }
 
             const auto timeRational = toRational(time.rate());
+            // What the pixels are, on the frame as well as the stream: an
+            // encoder that keeps a description of its own takes it from
+            // the frames it is given. ProRes writes one into each frame's
+            // header, which otherwise said nothing while the container
+            // said what the stream is.
+            p.avFrame->color_primaries = p.avCodecContext->color_primaries;
+            p.avFrame->color_trc = p.avCodecContext->color_trc;
+            p.avFrame->colorspace = p.avCodecContext->colorspace;
+            p.avFrame->color_range = p.avCodecContext->color_range;
+            p.avFrame->chroma_location = p.avCodecContext->chroma_sample_location;
+
             p.avFrame->pts = av_rescale_q(
                 (time - _info.videoTime->start_time()).value(),
                 { timeRational.second, timeRational.first },

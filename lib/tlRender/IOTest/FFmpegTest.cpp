@@ -71,6 +71,8 @@ namespace tl
             _decoderLimit();
             _packedRows();
             _conversionEdges();
+            _chromaSiting();
+            _writeColorArgs();
             _writeType();
             _conversionDepth();
             _conversionRead();
@@ -308,6 +310,387 @@ namespace tl
                     FTK_CHECK(max <= level * 1.5);
                 }
             }
+        }
+
+        namespace
+        {
+            //! A gray picture with a one pixel blue line down it.
+            std::shared_ptr<ftk::Image> chromaSitingImage(
+                const ftk::Size2I& size,
+                ftk::ImageType type,
+                int lineX)
+            {
+                auto out = ftk::Image::create(ftk::ImageInfo(size, type));
+                const bool u16 = ftk::ImageType::RGB_U16 == type;
+                for (int y = 0; y < size.h; ++y)
+                {
+                    for (int x = 0; x < size.w; ++x)
+                    {
+                        for (int c = 0; c < 3; ++c)
+                        {
+                            const bool line = x == lineX && 2 == c;
+                            const size_t i = (static_cast<size_t>(y) * size.w + x) * 3 + c;
+                            if (u16)
+                            {
+                                reinterpret_cast<uint16_t*>(out->getData())[i] = line ? 65535 : 32768;
+                            }
+                            else
+                            {
+                                out->getData()[i] = line ? 255 : 128;
+                            }
+                        }
+                    }
+                }
+                return out;
+            }
+
+            //! Where the color of the line is, less where the line is: the
+            //! center of what a row of values has over its background.
+            double chromaSitingOffset(const std::vector<double>& row, double step, int lineX)
+            {
+                const double background = row.front();
+                double sum = 0.0;
+                double weighted = 0.0;
+                for (size_t i = 0; i < row.size(); ++i)
+                {
+                    const double d = row[i] - background;
+                    sum += d;
+                    weighted += d * i * step;
+                }
+                return sum != 0.0 ? (weighted / sum - lineX) : 1000.0;
+            }
+        }
+
+        void FFmpegTest::_chromaSiting()
+        {
+            // The chroma of a 4:2:2 or 4:2:0 file is written on the left
+            // luma sample of each pair, and read from there. The scaler
+            // left to itself puts it between the two, half a pixel to the
+            // right of where a reader of anything but JPEG takes it to be,
+            // and the reader took it to be there as well: a file made here
+            // came back as it went, and one made anywhere else, or read
+            // anywhere else, had its color half a pixel off the picture.
+            // A one pixel line on an even column and on an odd one, which
+            // only come out alike when the chroma is on the luma sample.
+            // The planes are read as they are, so what is measured is what
+            // the writer wrote; then converted to RGB here, which measures
+            // the reader.
+            auto writePlugin = _context->getSystem<WriteSystem>()->getPlugin<ffmpeg::WritePlugin>();
+            const auto& codecs = writePlugin->getCodecs();
+            if (std::find(codecs.begin(), codecs.end(), "ffv1") == codecs.end())
+            {
+                _print("Skipped: no FFV1 encoder");
+                return;
+            }
+            const ftk::Size2I size(64, 16);
+            struct Case
+            {
+                std::string codec;
+                std::string pixelFormat;
+                std::string ext;
+                ftk::ImageType type;
+                ftk::ChromaLocation location;
+                bool lossless;
+            };
+            std::vector<Case> cases =
+            {
+                { "ffv1", "yuv422p10le", ".mkv", ftk::ImageType::RGB_U16, ftk::ChromaLocation::Left, true },
+                { "ffv1", "yuv420p10le", ".mkv", ftk::ImageType::RGB_U16, ftk::ChromaLocation::Left, true },
+                { "ffv1", "yuv420p", ".mkv", ftk::ImageType::RGB_U8, ftk::ChromaLocation::Left, true }
+            };
+            if (std::find(codecs.begin(), codecs.end(), "mjpeg") != codecs.end())
+            {
+                // JPEG's chroma is centered, and stays so.
+                cases.push_back({ "mjpeg", "yuvj422p", ".mov", ftk::ImageType::RGB_U8, ftk::ChromaLocation::Center, false });
+            }
+            for (const auto& c : cases)
+            {
+                double written = 0.0;
+                double read = 0.0;
+                for (const int lineX : { 20, 41 })
+                {
+                    std::stringstream ss;
+                    ss << "FFmpegChromaSitingTest-" << c.codec << "-" << c.pixelFormat << "-" << lineX << c.ext;
+                    const ftk::Path path(ftk::fromFileSystem(_getTempDir() / ss.str()));
+                    const auto image = chromaSitingImage(size, c.type, lineX);
+                    {
+                        IOInfo info;
+                        info.video.push_back(image->getInfo());
+                        info.videoTime = OTIO_NS::TimeRange(
+                            OTIO_NS::RationalTime(0.0, 24.0),
+                            OTIO_NS::RationalTime(1.0, 24.0));
+                        IOOptions options;
+                        options["FFmpeg/Codec"] = c.codec;
+                        options["FFmpeg/PixelFormat"] = c.pixelFormat;
+                        auto write = writePlugin->write(path, info, options);
+                        write->writeVideo(OTIO_NS::RationalTime(0.0, 24.0), image);
+                        write->finish();
+                    }
+                    auto readPlugin = _context->getSystem<ReadSystem>()->getPlugin(path);
+                    {
+                        // The planes: the second is the Cb, half as wide.
+                        IOOptions options;
+                        options["FFmpeg/YUVToRGB"] = "0";
+                        options["FFmpeg/CommandLine"] = "Never";
+                        auto reader = readPlugin->videoRead(path, options);
+                        FTK_CHECK(reader);
+                        const auto data = reader->readVideo(OTIO_NS::RationalTime(0.0, 24.0)).get();
+                        FTK_CHECK(data.image);
+                        if (!data.image)
+                        {
+                            return;
+                        }
+                        const auto& info = data.image->getInfo();
+                        FTK_CHECK(c.location == info.chromaLocation);
+                        const ftk::Size2I subsampling = ftk::getChromaSubsampling(info.type);
+                        FTK_CHECK(2 == subsampling.w);
+                        const bool u16 = 16 == ftk::getBitDepth(info.type);
+                        const size_t lumaSamples = static_cast<size_t>(size.w) * size.h;
+                        const int chromaW = size.w / subsampling.w;
+                        const int chromaH = size.h / subsampling.h;
+                        std::vector<double> row;
+                        for (int x = 0; x < chromaW; ++x)
+                        {
+                            const size_t i = lumaSamples + static_cast<size_t>(chromaH / 2) * chromaW + x;
+                            row.push_back(u16 ?
+                                reinterpret_cast<const uint16_t*>(data.image->getData())[i] :
+                                data.image->getData()[i]);
+                        }
+                        written += chromaSitingOffset(row, 2.0, lineX) / 2.0;
+                    }
+                    {
+                        // As RGB: blue less green is the chroma's alone.
+                        IOOptions options;
+                        options["FFmpeg/YUVToRGB"] = "1";
+                        options["FFmpeg/CommandLine"] = "Never";
+                        auto reader = readPlugin->videoRead(path, options);
+                        FTK_CHECK(reader);
+                        const auto data = reader->readVideo(OTIO_NS::RationalTime(0.0, 24.0)).get();
+                        FTK_CHECK(data.image);
+                        if (!data.image)
+                        {
+                            return;
+                        }
+                        const auto& info = data.image->getInfo();
+                        const int channels = ftk::getChannelCount(info.type);
+                        FTK_CHECK(channels >= 3);
+                        const bool u16 = 16 == ftk::getBitDepth(info.type);
+                        std::vector<double> row;
+                        for (int x = 0; x < size.w; ++x)
+                        {
+                            const size_t i = (static_cast<size_t>(size.h / 2) * size.w + x) * channels;
+                            const double g = u16 ?
+                                reinterpret_cast<const uint16_t*>(data.image->getData())[i + 1] :
+                                data.image->getData()[i + 1];
+                            const double b = u16 ?
+                                reinterpret_cast<const uint16_t*>(data.image->getData())[i + 2] :
+                                data.image->getData()[i + 2];
+                            row.push_back(b - g);
+                        }
+                        read += chromaSitingOffset(row, 1.0, lineX) / 2.0;
+                    }
+                }
+                _print(ftk::Format("{0} {1}: chroma written {2} pixels from the line, read {3}").
+                    arg(c.codec).
+                    arg(c.pixelFormat).
+                    arg(written, 2).
+                    arg(read, 2));
+                // On the line as written, or half a pixel short of it for
+                // JPEG, whose samples are numbered here as though they
+                // were on the luma; and on the line as read back, either
+                // way.
+                const double expected = ftk::ChromaLocation::Center == c.location ? -.5 : 0.0;
+                const double tolerance = c.lossless ? .05 : .2;
+                FTK_CHECK(std::abs(written - expected) <= tolerance);
+                FTK_CHECK(std::abs(read) <= tolerance);
+            }
+
+            // The command line writer the same, with the encoders it has.
+            if (ffmpeg_cmd::getVersion(IOOptions(), nullptr).empty())
+            {
+                _print("Skipped: no FFmpeg command line");
+                return;
+            }
+            const auto encoders = ffmpeg_cmd::getEncoders(IOOptions(), nullptr);
+            if (std::find(encoders.begin(), encoders.end(), "ffv1") == encoders.end())
+            {
+                _print("Skipped: the FFmpeg command line has no FFV1 encoder");
+                return;
+            }
+            const auto filters = ffmpeg_cmd::getFilters(IOOptions(), nullptr);
+            const bool zscale = std::find(filters.begin(), filters.end(), "zscale") != filters.end();
+            _print(ftk::Format("Command line: zscale {0}").arg(zscale ? "found" : "not found"));
+            for (const std::string pixelFormat : { "yuv422p10le", "yuv420p10le" })
+            {
+                double written = 0.0;
+                int white = 0;
+                for (const int lineX : { 20, 41 })
+                {
+                    std::stringstream ss;
+                    ss << "FFmpegChromaSitingTest-cmd-" << pixelFormat << "-" << lineX << ".mkv";
+                    const ftk::Path path(ftk::fromFileSystem(_getTempDir() / ss.str()));
+                    auto image = chromaSitingImage(size, ftk::ImageType::RGB_U16, lineX);
+                    // White in the first column, to measure its level.
+                    for (int y = 0; y < size.h; ++y)
+                    {
+                        for (int ch = 0; ch < 3; ++ch)
+                        {
+                            for (int x = 0; x < 4; ++x)
+                            {
+                                reinterpret_cast<uint16_t*>(image->getData())[
+                                    (static_cast<size_t>(y) * size.w + x) * 3 + ch] = 65535;
+                            }
+                        }
+                    }
+                    {
+                        IOInfo info;
+                        info.video.push_back(image->getInfo());
+                        info.videoTime = OTIO_NS::TimeRange(
+                            OTIO_NS::RationalTime(0.0, 24.0),
+                            OTIO_NS::RationalTime(1.0, 24.0));
+                        info.tags["Color Matrix"] = "bt709";
+                        info.tags["Color Primaries"] = "bt709";
+                        info.tags["Color Transfer"] = "iec61966-2-1";
+                        IOOptions options;
+                        options["FFmpeg/WriteCommandLine"] = "1";
+                        options["FFmpeg/WriteArgs"] = "-codec:v ffv1 -pix_fmt " + pixelFormat;
+                        auto write = writePlugin->write(path, info, options);
+                        write->writeVideo(OTIO_NS::RationalTime(0.0, 24.0), image);
+                        write->finish();
+                    }
+                    auto readPlugin = _context->getSystem<ReadSystem>()->getPlugin(path);
+                    IOOptions options;
+                    options["FFmpeg/YUVToRGB"] = "0";
+                    options["FFmpeg/CommandLine"] = "Never";
+                    auto reader = readPlugin->videoRead(path, options);
+                    FTK_CHECK(reader);
+                    const auto data = reader->readVideo(OTIO_NS::RationalTime(0.0, 24.0)).get();
+                    FTK_CHECK(data.image);
+                    if (!data.image)
+                    {
+                        return;
+                    }
+                    // What the pixels are said to be reaches the file: from
+                    // FFmpeg 7.1 the flags that name the primaries and the
+                    // transfer function are ignored, and a file written
+                    // with them alone said nothing.
+                    {
+                        const IOInfo readInfo = reader->getInfo().get();
+                        const auto primaries = readInfo.tags.find("Color Primaries");
+                        const auto transfer = readInfo.tags.find("Color Transfer");
+                        FTK_CHECK(primaries != readInfo.tags.end() && "bt709" == primaries->second);
+                        FTK_CHECK(transfer != readInfo.tags.end() && "iec61966-2-1" == transfer->second);
+                    }
+                    const auto& info = data.image->getInfo();
+                    const ftk::Size2I subsampling = ftk::getChromaSubsampling(info.type);
+                    const uint16_t* samples = reinterpret_cast<const uint16_t*>(data.image->getData());
+                    const size_t lumaSamples = static_cast<size_t>(size.w) * size.h;
+                    const int chromaW = size.w / subsampling.w;
+                    const int chromaH = size.h / subsampling.h;
+                    std::vector<double> row;
+                    // From past the white, which is gray to the chroma too.
+                    for (int x = 4; x < chromaW; ++x)
+                    {
+                        row.push_back(samples[lumaSamples + static_cast<size_t>(chromaH / 2) * chromaW + x]);
+                    }
+                    written += chromaSitingOffset(row, 2.0, lineX - 8) / 2.0;
+                    white = samples[static_cast<size_t>(size.h / 2) * size.w + 1];
+                }
+                _print(ftk::Format("Command line {0}: chroma written {1} pixels from the line, white {2}").
+                    arg(pixelFormat).
+                    arg(written, 2).
+                    arg(white));
+                FTK_CHECK(std::abs(written) <= .05);
+                if (zscale)
+                {
+                    // Ten bit white, to the level: the scale filter writes
+                    // 943 from sixteen bits.
+                    FTK_CHECK(940 == white);
+                }
+            }
+        }
+
+        void FFmpegTest::_writeColorArgs()
+        {
+            const auto vf = [](const ffmpeg_cmd::WriteColor& color)
+            {
+                const auto args = ffmpeg_cmd::getWriteColorArgs(color);
+                const auto i = std::find(args.begin(), args.end(), "-vf");
+                return i != args.end() && i + 1 != args.end() ? *(i + 1) : std::string();
+            };
+            const auto has = [](const ffmpeg_cmd::WriteColor& color, const std::string& a, const std::string& b)
+            {
+                const auto args = ffmpeg_cmd::getWriteColorArgs(color);
+                for (size_t i = 0; i + 1 < args.size(); ++i)
+                {
+                    if (a == args[i] && b == args[i + 1])
+                    {
+                        return true;
+                    }
+                }
+                return false;
+            };
+            ffmpeg_cmd::WriteColor color;
+            color.matrix = "bt709";
+            color.primaries = "bt709";
+            color.transfer = "iec61966-2-1";
+            color.pixelFormat = "yuv420p";
+            color.codec = "libx264";
+            color.zscale = true;
+            // The conversion by zscale, to the encoder's format, and the
+            // primaries and transfer function on the frames: the flags
+            // alone are ignored from FFmpeg 7.1.
+            FTK_CHECK(
+                "zscale=matrix=709:range=limited:filter=lanczos:chromal=left,"
+                "format=yuv420p,"
+                "setparams=color_primaries=bt709:color_trc=iec61966-2-1" == vf(color));
+            FTK_CHECK(has(color, "-colorspace", "bt709"));
+            FTK_CHECK(has(color, "-color_range", "tv"));
+            FTK_CHECK(has(color, "-color_primaries", "bt709"));
+            FTK_CHECK(has(color, "-color_trc", "iec61966-2-1"));
+            // Dithered to eight bits from sixteen, and not to ten.
+            color.input16 = true;
+            FTK_CHECK(vf(color).find(":dither=random") != std::string::npos);
+            color.pixelFormat = "yuv420p10le";
+            FTK_CHECK(vf(color).find("dither") == std::string::npos);
+            // 4:2:2 is not labelled, and a format zscale does not give is
+            // asked for as the planar one it is repacked from.
+            color.pixelFormat = "p210le";
+            FTK_CHECK(
+                "zscale=matrix=709:range=limited:filter=lanczos,"
+                "format=yuv422p10le,"
+                "setparams=color_primaries=bt709:color_trc=iec61966-2-1" == vf(color));
+            // JPEG: full range, and centered.
+            color.input16 = false;
+            color.matrix = "bt470bg";
+            color.pixelFormat = "yuvj420p";
+            color.codec = "mjpeg";
+            FTK_CHECK(0 == vf(color).find("zscale=matrix=470bg:range=full:filter=lanczos:chromal=center,"));
+            FTK_CHECK(has(color, "-color_range", "pc"));
+            // Without zscale: the scale filter, told where the chroma goes,
+            // and saying everything it made.
+            color = ffmpeg_cmd::WriteColor();
+            color.matrix = "smpte170m";
+            color.primaries = "bt709";
+            color.transfer = "bt709";
+            color.pixelFormat = "yuv420p";
+            FTK_CHECK(
+                "scale=out_color_matrix=bt601:out_range=tv:out_h_chr_pos=0:out_v_chr_pos=128:"
+                "flags=bicubic+accurate_rnd+full_chroma_inp,"
+                "setparams=colorspace=smpte170m:range=tv:color_primaries=bt709:color_trc=bt709" == vf(color));
+            color.pixelFormat = "yuv444p10le";
+            color.primaries.clear();
+            color.transfer.clear();
+            FTK_CHECK(
+                "scale=out_color_matrix=bt601:out_range=tv,"
+                "setparams=colorspace=smpte170m:range=tv" == vf(color));
+            // RGB is written as it is.
+            color.pixelFormat = "gbrp10le";
+            color.zscale = true;
+            FTK_CHECK(vf(color).empty());
+            FTK_CHECK(!has(color, "-colorspace", "smpte170m"));
+            color.primaries = "bt709";
+            FTK_CHECK("setparams=color_primaries=bt709" == vf(color));
         }
 
         void FFmpegTest::_writeType()

@@ -481,6 +481,50 @@ namespace tl
             return out;
         }
 
+        ftk::ChromaLocation toChromaLocation(AVChromaLocation value, AVPixelFormat format)
+        {
+            switch (value)
+            {
+            case AVCHROMA_LOC_LEFT:
+            case AVCHROMA_LOC_BOTTOMLEFT:
+                return ftk::ChromaLocation::Left;
+            case AVCHROMA_LOC_CENTER:
+            case AVCHROMA_LOC_TOP:
+            case AVCHROMA_LOC_BOTTOM:
+                return ftk::ChromaLocation::Center;
+            case AVCHROMA_LOC_TOPLEFT:
+                return ftk::ChromaLocation::TopLeft;
+            default: break;
+            }
+            return isFullRange(AVCOL_RANGE_UNSPECIFIED, format) ?
+                ftk::ChromaLocation::Center :
+                ftk::ChromaLocation::Left;
+        }
+
+        AVChromaLocation fromChromaLocation(ftk::ChromaLocation value)
+        {
+            AVChromaLocation out = AVCHROMA_LOC_LEFT;
+            switch (value)
+            {
+            case ftk::ChromaLocation::Center: out = AVCHROMA_LOC_CENTER; break;
+            case ftk::ChromaLocation::TopLeft: out = AVCHROMA_LOC_TOPLEFT; break;
+            default: break;
+            }
+            return out;
+        }
+
+        void getSwsChromaPos(ftk::ChromaLocation value, int& h, int& v)
+        {
+            h = 0;
+            v = 128;
+            switch (value)
+            {
+            case ftk::ChromaLocation::Center: h = 128; break;
+            case ftk::ChromaLocation::TopLeft: v = 0; break;
+            default: break;
+            }
+        }
+
         int toSwsColorspace(ftk::YUVCoefficients value)
         {
             int out = SWS_CS_ITU709;

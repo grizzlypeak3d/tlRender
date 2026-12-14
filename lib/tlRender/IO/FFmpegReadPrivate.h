@@ -187,6 +187,8 @@ namespace tl
             //! the frames that were arriving when it was built rather than
             //! the one the stream declares. See _copy().
             AVPixelFormat _swsInputPixelFormat = AV_PIX_FMT_NONE;
+            //! Whether the stream or a frame has said where its chroma sits.
+            bool _chromaLocationKnown = false;
             AVBufferRef* _hwDeviceContext = nullptr;
             AVPixelFormat _hwPixelFormat = AV_PIX_FMT_NONE;
             //! The decoder in use, and the default: they differ when a

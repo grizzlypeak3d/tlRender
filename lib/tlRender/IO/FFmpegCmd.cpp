@@ -602,6 +602,57 @@ namespace tl
             return out;
         }
 
+        std::vector<std::string> getFilters(
+            const IOOptions& ioOptions,
+            const std::shared_ptr<ftk::LogSystem>& logSystem)
+        {
+            static std::mutex mutex;
+            static std::map<std::string, std::vector<std::string> > found;
+            const Options options(ioOptions);
+            {
+                std::unique_lock<std::mutex> lock(mutex);
+                const auto i = found.find(options.ffmpegPath);
+                if (i != found.end())
+                {
+                    return i->second;
+                }
+            }
+            std::vector<std::string> out;
+            try
+            {
+                std::vector<std::string> cmd;
+                cmd.push_back(options.ffmpegPath);
+                cmd.push_back("-v");
+                cmd.push_back("quiet");
+                cmd.push_back("-hide_banner");
+                cmd.push_back("-filters");
+                // A legend first; then a line for each filter: its flags,
+                // its name, and what it takes and gives, "V->V".
+                for (const auto& line : ftk::splitLines(Pipe(cmd).readAll()))
+                {
+                    const auto words = ftk::split(line, ' ');
+                    if (words.size() >= 3 && words[2].find("->") != std::string::npos)
+                    {
+                        out.push_back(words[1]);
+                    }
+                }
+            }
+            catch (const std::exception& e)
+            {
+                // As for the version: no ffmpeg is not an error.
+                if (logSystem)
+                {
+                    logSystem->print("tl::ffmpeg_cmd", e.what());
+                }
+            }
+            if (!out.empty())
+            {
+                std::unique_lock<std::mutex> lock(mutex);
+                found[options.ffmpegPath] = out;
+            }
+            return out;
+        }
+
         void to_json(nlohmann::json& json, const Options& value)
         {
             json["FFprobe"] = value.ffprobePath;

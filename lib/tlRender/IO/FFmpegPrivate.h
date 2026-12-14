@@ -55,6 +55,11 @@ namespace tl
         //! so it mends the one case that was wrong and changes no other.
         const int swsReadFlags = SWS_POINT;
 
+        //! For reading 4:2:2 and 4:2:0 to RGB: the luma is still taken as
+        //! it is, the size being the same, and the chroma is interpolated
+        //! to each pixel from where its samples sit.
+        const int swsReadChromaFlags = SWS_BILINEAR | SWS_FULL_CHR_H_INT | SWS_ACCURATE_RND;
+
         ///@}
 
         //! Swap the numerator and denominator.
@@ -123,6 +128,21 @@ namespace tl
 
         //! Get the software scaler's coefficients for a YUV matrix.
         int toSwsColorspace(ftk::YUVCoefficients);
+
+        //! Where a stream's chroma samples sit against the luma. A stream
+        //! that does not say is taken as the standards have it: on the
+        //! left luma sample of each pair, which is what 4:2:2 video is and
+        //! what 4:2:0 H.264, HEVC and AV1 are -- except JPEG's pixel
+        //! formats, which are centered. The writer makes its chroma with
+        //! the same answer.
+        ftk::ChromaLocation toChromaLocation(AVChromaLocation, AVPixelFormat);
+
+        //! Convert to FFmpeg.
+        AVChromaLocation fromChromaLocation(ftk::ChromaLocation);
+
+        //! Get the chroma position the software scaler is given, across
+        //! and down, in 256ths of a luma sample from the first.
+        void getSwsChromaPos(ftk::ChromaLocation, int& h, int& v);
 
         //! Get a label for a FFmpeg error code.
         std::string getErrorLabel(int);

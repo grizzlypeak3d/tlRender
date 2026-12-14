@@ -862,6 +862,17 @@ namespace tl
                         _avCodecParameters[_avStream]->color_space,
                         _avInputPixelFormat,
                         _info.size);
+                    // Where the chroma sits: what the container passes
+                    // on, or else what the decoder found in the stream,
+                    // which is where AV1 in MP4 keeps it.
+                    {
+                        const AVChromaLocation location =
+                            _avCodecParameters[_avStream]->chroma_location != AVCHROMA_LOC_UNSPECIFIED ?
+                            _avCodecParameters[_avStream]->chroma_location :
+                            _avCodecContext[_avStream]->chroma_sample_location;
+                        _info.chromaLocation = toChromaLocation(location, _avInputPixelFormat);
+                        _chromaLocationKnown = location != AVCHROMA_LOC_UNSPECIFIED;
+                    }
 
                     // The rate: FFmpeg's guess, unless the frames say
                     // otherwise. Film with 3:2 pulldown kept in the
@@ -1567,7 +1578,33 @@ namespace tl
             r = av_opt_set_int(_swsContext, "dstw", _avCodecParameters[_avStream]->width, AV_OPT_SEARCH_CHILDREN);
             r = av_opt_set_int(_swsContext, "dsth", _avCodecParameters[_avStream]->height, AV_OPT_SEARCH_CHILDREN);
             r = av_opt_set_int(_swsContext, "dst_format", _avOutputPixelFormat, AV_OPT_SEARCH_CHILDREN);
-            r = av_opt_set_int(_swsContext, "sws_flags", swsReadFlags, AV_OPT_SEARCH_CHILDREN);
+            int swsFlags = swsReadFlags;
+            {
+                // 4:2:2 and 4:2:0 to RGB: the chroma is interpolated from
+                // where it sits, as the display shader does, rather than
+                // each sample repeated over the pixels it covers, which
+                // puts the color of co-sited chroma half a pixel to the
+                // right.
+                const AVPixFmtDescriptor* srcDesc = av_pix_fmt_desc_get(srcFormat);
+                const AVPixFmtDescriptor* dstDesc = av_pix_fmt_desc_get(_avOutputPixelFormat);
+                if (srcDesc && dstDesc &&
+                    !(srcDesc->flags & AV_PIX_FMT_FLAG_RGB) &&
+                    (dstDesc->flags & AV_PIX_FMT_FLAG_RGB) &&
+                    srcDesc->nb_components >= 3 &&
+                    (srcDesc->log2_chroma_w > 0 || srcDesc->log2_chroma_h > 0))
+                {
+                    int h = 0;
+                    int v = 0;
+                    getSwsChromaPos(_info.chromaLocation, h, v);
+                    r = av_opt_set_int(_swsContext, "src_h_chr_pos", h, AV_OPT_SEARCH_CHILDREN);
+                    if (srcDesc->log2_chroma_h > 0)
+                    {
+                        r = av_opt_set_int(_swsContext, "src_v_chr_pos", v, AV_OPT_SEARCH_CHILDREN);
+                    }
+                    swsFlags = swsReadChromaFlags;
+                }
+            }
+            r = av_opt_set_int(_swsContext, "sws_flags", swsFlags, AV_OPT_SEARCH_CHILDREN);
             r = av_opt_set_int(_swsContext, "threads", _options.threadCount, AV_OPT_SEARCH_CHILDREN);
             r = sws_init_context(_swsContext, nullptr, nullptr);
             if (r < 0)
@@ -2112,6 +2149,28 @@ namespace tl
 
                 if (time >= currentTime)
                 {
+                    // Where the chroma sits, from the frame when the stream
+                    // has not said: some decoders learn it only from what
+                    // they decode. (The libaom AV1 decoder never says, so
+                    // AV1 marked as top left is drawn as left.)
+                    if (!_chromaLocationKnown &&
+                        _avFrame->chroma_location != AVCHROMA_LOC_UNSPECIFIED)
+                    {
+                        const ftk::ChromaLocation location = toChromaLocation(
+                            _avFrame->chroma_location,
+                            _avInputPixelFormat);
+                        if (location != _info.chromaLocation)
+                        {
+                            _info.chromaLocation = location;
+                            // The scaler was told where the chroma is.
+                            if (_swsContext)
+                            {
+                                _initSws(_swsInputPixelFormat);
+                            }
+                        }
+                        _chromaLocationKnown = true;
+                    }
+
                     std::shared_ptr<ftk::Image> image;
 #if defined(__APPLE__)
                     if (textureFrame)
