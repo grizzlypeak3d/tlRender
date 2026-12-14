@@ -519,8 +519,10 @@ function stripLayout()
             {
                 continue;
             }
+            // The frame the tile starts on: a clip's first, which is
+            // the least to read where the clip starts on a key frame.
             var frame = Math.floor(
-                (clip.start + clip.duration * (k + .5) / count) * state.info.rate);
+                (clip.start + clip.duration * k / count) * state.info.rate + 1e-6);
             var entry = thumbGet(frame, thumbH);
             wanted[entry.key] = true;
             out.tiles.push({ x0: t0, x1: t1, entry: entry });
@@ -814,10 +816,8 @@ var WALL_THUMB = 120;
 
 function cardFrame(clip)
 {
-    // A little way in, rather than the first frame: a clip that fades
-    // up starts on black.
-    return Math.floor(
-        (clip.start + Math.min(1, clip.duration / 2)) * state.info.rate);
+    // The clip's first frame, as in the strip.
+    return Math.floor(clip.start * state.info.rate + 1e-6);
 }
 
 function cardPaint(card)
@@ -1521,6 +1521,11 @@ function drawInfo()
         }
         row('Playing at', state.playback ? state.speed.toFixed(2) + ' fps' : '–');
         row('Frames dropped', state.dropped);
+        if (state.backwards)
+        {
+            // A frame shown after a later one.
+            row('Frames out of order', state.backwards);
+        }
         var cached = 0;
         for (var i = 0; i + 1 < state.cache.length; i += 2)
         {
@@ -1752,9 +1757,10 @@ globalThis.tlUI = {
         state.cache = ranges;
     },
 
-    stats: function(speed, dropped) {
+    stats: function(speed, dropped, backwards) {
         state.speed = speed;
         state.dropped = dropped;
+        state.backwards = backwards || 0;
         drawInfo();
     },
 
