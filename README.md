@@ -159,7 +159,8 @@ megabytes for a browser that refuses even the smallest, or for trying
 one. Decoded frames stay on the GPU: the browser imports each one into a
 WebGL texture and the viewport draws it there, with no copy through
 memory. The "copy" query takes the older path, which copies every frame
-into memory, for comparison.
+into memory, for comparison, and a "frames" query sets how many frames
+are kept ahead and behind as textures.
 
 The web build is `etc/Web/build.sh`, which builds the dependencies and
 the player with Emscripten; it needs `emcc` on the path. The Web

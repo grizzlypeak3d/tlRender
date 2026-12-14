@@ -582,6 +582,37 @@ int main(int argc, char** argv)
                         const bool small = mobile || memoryMB <= 512;
                         playerOptions.cache.videoGB = small ? .1F : .25F;
                         playerOptions.cache.audioGB = small ? .05F : .1F;
+                        // Frames that stay on the GPU are not in the
+                        // heap, and a quarter of a gigabyte of 4K is
+                        // eight of them: six ahead, a quarter of a
+                        // second, which any wait -- a cut to another
+                        // file, a file of sound being opened -- ran
+                        // through. Twenty four frames' worth for them,
+                        // within three quarters of a gigabyte.
+                        const auto& videoInfo =
+                            open->timeline->getIOInfo().video;
+                        const auto& timelineIO =
+                            open->timeline->getOptions().ioOptions;
+                        const auto texture = timelineIO.find("Texture");
+                        if (!small && !videoInfo.empty() &&
+                            texture != timelineIO.end() &&
+                            "1" == texture->second)
+                        {
+                            // The page's "frames" query tries another
+                            // depth.
+                            const int frames = EM_ASM_INT({
+                                return globalThis.__tlFrames || 0;
+                            });
+                            const float frameGB =
+                                videoInfo[0].getByteCount() /
+                                static_cast<float>(ftk::gigabyte);
+                            playerOptions.cache.videoGB = frames > 0 ?
+                                std::min(frames * frameGB, 2.F) :
+                                std::clamp(
+                                    24.F * frameGB,
+                                    playerOptions.cache.videoGB,
+                                    .75F);
+                        }
                         // The sound is cached by how far ahead it is
                         // read, not by how much fits: it is read from a
                         // server, and what fits in a tenth of a

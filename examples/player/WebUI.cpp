@@ -256,6 +256,12 @@ struct WebUI::Private
     std::shared_ptr<ftk::ListObserver<tl::VideoFrame> > videoObserver;
     double shownLast = -1.0;
     size_t shownBackwards = 0;
+    //! And for one held much longer than a frame lasts, which the
+    //! dropped frame count does not see when the frames after it are
+    //! shown in a hurry: when the last one was shown, and how many
+    //! were held for more than a frame and a half.
+    double shownAt = 0.0;
+    size_t shownLate = 0;
     std::shared_ptr<ftk::Observer<tl::Playback> > playbackObserver;
     std::shared_ptr<ftk::Observer<float> > volumeObserver;
     std::shared_ptr<ftk::Observer<bool> > muteObserver;
@@ -377,14 +383,38 @@ void WebUI::setPlayer(const std::shared_ptr<tl::Player>& player)
             if (!value.empty())
             {
                 const double seconds = pp->toSeconds(value.front().time);
-                if (tl::Playback::Forward == pp->player->getPlayback() &&
+                const double now = emscripten_get_now();
+                const bool forward =
+                    tl::Playback::Forward == pp->player->getPlayback();
+                if (forward &&
                     pp->shownLast >= 0.0 &&
                     seconds < pp->shownLast &&
                     pp->shownLast - seconds < 1.0)
                 {
                     ++pp->shownBackwards;
                 }
+                // The frame before this one, held from then to now; a
+                // step of more than a few frames is a seek.
+                const double held = now - pp->shownAt;
+                const double frames = (seconds - pp->shownLast) * pp->rate;
+                if (forward && pp->shownAt > 0.0 &&
+                    frames > 0.0 && frames < 4.5 &&
+                    held > 1500.0 / pp->rate && held < 5000.0)
+                {
+                    ++pp->shownLate;
+                    EM_ASM(
+                        {
+                            if (tlUI.held)
+                            {
+                                tlUI.held($0, $1, $2);
+                            }
+                        },
+                        pp->shownLast,
+                        held,
+                        frames);
+                }
                 pp->shownLast = seconds;
+                pp->shownAt = now;
             }
         });
     p.playbackObserver = ftk::Observer<tl::Playback>::create(
@@ -478,10 +508,11 @@ void WebUI::setPlayer(const std::shared_ptr<tl::Player>& player)
             [pp]
             {
                 EM_ASM(
-                    { tlUI.stats($0, $1, $2); },
+                    { tlUI.stats($0, $1, $2, $3); },
                     pp->player->getActualSpeed(),
                     static_cast<double>(pp->player->getDroppedFrames()),
-                    static_cast<double>(pp->shownBackwards));
+                    static_cast<double>(pp->shownBackwards),
+                    static_cast<double>(pp->shownLate));
             });
     }
 }

@@ -56,10 +56,13 @@ canvas { display: block; width: 100%; height: 100%; -webkit-user-drag: none; }
    them, "reload=0" to stay put when the graphics context is lost, for
    reading what happened, and "classic" for the application's own
    controls in place of the page's. */
-var tlPageQueries = ['mem', 'grow', 'pool', 'wait', 'reload', 'classic'];
+var tlPageQueries = ['mem', 'grow', 'pool', 'wait', 'reload', 'classic', 'frames'];
 var tlParams = new URLSearchParams(location.search);
 /* Read by the runtime as its thread pool size (PTHREAD_POOL_SIZE). */
 globalThis.__tlPoolSize = parseInt(tlParams.get('pool')) || 32;
+/* How many frames the player keeps as textures, for trying another
+   depth; none is the player's own choice. */
+globalThis.__tlFrames = parseInt(tlParams.get('frames')) || 0;
 function tlError(text) {
     var el = document.getElementById('error');
     el.style.display = 'block';

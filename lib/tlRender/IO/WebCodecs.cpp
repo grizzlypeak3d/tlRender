@@ -198,7 +198,77 @@ namespace tl
                                 }
                                 id = 0;
                             }
-                            d.frame.close();
+                            // The frame is closed, which hands its surface
+                            // back to the decoder, once the copy into the
+                            // texture has been carried out and not before:
+                            // a browser that draws in another process has
+                            // only been told to copy by now, and a surface
+                            // the decoder took back first had its next
+                            // picture copied -- a frame shown that was
+                            // several ahead of its time. A fence after the
+                            // copy says when it is done.
+                            // The frames waiting are looked at together,
+                            // as each new one comes and a few times a
+                            // second between.
+                            var sync = null;
+                            if (id && gl.fenceSync)
+                            {
+                                try
+                                {
+                                    sync = gl.fenceSync(
+                                        gl.SYNC_GPU_COMMANDS_COMPLETE, 0);
+                                    gl.flush();
+                                }
+                                catch (e)
+                                {
+                                    sync = null;
+                                }
+                            }
+                            if (sync)
+                            {
+                                var waiting = globalThis.__tlWCWaiting ||
+                                    (globalThis.__tlWCWaiting = []);
+                                waiting.push({ frame: d.frame, sync: sync, tries: 0 });
+                                var settle = function()
+                                {
+                                    globalThis.__tlWCTimer = 0;
+                                    var g = typeof GLctx !== 'undefined' ? GLctx : null;
+                                    for (var k = 0; k < waiting.length;)
+                                    {
+                                        var w = waiting[k];
+                                        var done = true;
+                                        try
+                                        {
+                                            done = !g || g.getSyncParameter(
+                                                w.sync, g.SYNC_STATUS) ===
+                                                g.SIGNALED || ++w.tries > 60;
+                                        }
+                                        catch (e) {}
+                                        if (done)
+                                        {
+                                            try { g.deleteSync(w.sync); } catch (e) {}
+                                            w.frame.close();
+                                            waiting.splice(k, 1);
+                                        }
+                                        else
+                                        {
+                                            ++k;
+                                        }
+                                    }
+                                    if (waiting.length && !globalThis.__tlWCTimer)
+                                    {
+                                        globalThis.__tlWCTimer = setTimeout(settle, 16);
+                                    }
+                                };
+                                if (!globalThis.__tlWCTimer)
+                                {
+                                    globalThis.__tlWCTimer = setTimeout(settle, 0);
+                                }
+                            }
+                            else
+                            {
+                                d.frame.close();
+                            }
                         }
                         i32[7] = id ? 2 : -1;
                         f64[4] = id ? d.ts : -1;
