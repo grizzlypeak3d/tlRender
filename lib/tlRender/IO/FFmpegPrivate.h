@@ -60,6 +60,11 @@ namespace tl
         //! to each pixel from where its samples sit.
         const int swsReadChromaFlags = SWS_BILINEAR | SWS_FULL_CHR_H_INT | SWS_ACCURATE_RND;
 
+        //! The same for 4:2:0 to 16-bit RGB, which FFmpeg 9.1's scaler
+        //! gets wrong with two rows of chroma mixed to a line; see
+        //! ReadVideo::_initSws().
+        const int swsReadChroma16Flags = SWS_BICUBIC | SWS_FULL_CHR_H_INT | SWS_ACCURATE_RND;
+
         ///@}
 
         //! Swap the numerator and denominator.

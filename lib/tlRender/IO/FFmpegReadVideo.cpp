@@ -1602,6 +1602,20 @@ namespace tl
                         r = av_opt_set_int(_swsContext, "src_v_chr_pos", v, AV_OPT_SEARCH_CHILDREN);
                     }
                     swsFlags = swsReadChromaFlags;
+                    if (srcDesc->log2_chroma_h > 0 &&
+                        (AV_PIX_FMT_RGB48 == _avOutputPixelFormat ||
+                            AV_PIX_FMT_RGBA64 == _avOutputPixelFormat))
+                    {
+                        // To sixteen bit RGB from chroma subsampled down
+                        // the picture, FFmpeg 9.1's scaler takes chroma
+                        // below the middle for far above it when it mixes
+                        // two rows of it for a line: the sum is shifted
+                        // as an unsigned number (yuv2rgba64_full_1_c in
+                        // libswscale/output.c), and greens came out as
+                        // zero. Mixing four rows goes through another
+                        // function, which is right.
+                        swsFlags = swsReadChroma16Flags;
+                    }
                 }
             }
             r = av_opt_set_int(_swsContext, "sws_flags", swsFlags, AV_OPT_SEARCH_CHILDREN);

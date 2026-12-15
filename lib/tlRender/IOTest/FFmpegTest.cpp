@@ -74,6 +74,7 @@ namespace tl
             _chromaSiting();
             _writeColorArgs();
             _writeType();
+            _conversionColor();
             _conversionDepth();
             _conversionRead();
             _errorCapture();
@@ -198,6 +199,100 @@ namespace tl
                     _print(ftk::Format("{0}: alpha {1}").arg(pixelFormat).arg(px(128, 3)));
                     FTK_CHECK(px(128, 3) >= 65530);
                 }
+            }
+        }
+
+        void FFmpegTest::_conversionColor()
+        {
+            // A color is read as RGB the color it was written, with chroma
+            // on either side of the middle: FFmpeg 9.1's scaler takes Cb
+            // or Cr below it for far above it from 4:2:0 to sixteen bit
+            // RGB, and greens were read as zero. Gray, which the other
+            // conversion tests use, does not show it.
+            auto writePlugin = _context->getSystem<WriteSystem>()->getPlugin<ffmpeg::WritePlugin>();
+            const auto& codecs = writePlugin->getCodecs();
+            if (std::find(codecs.begin(), codecs.end(), "ffv1") == codecs.end())
+            {
+                _print("Skipped: no FFV1 encoder");
+                return;
+            }
+            const ftk::Size2I size(64, 32);
+            const ftk::ImageInfo imageInfo(size, ftk::ImageType::RGB_U16);
+            IOInfo info;
+            info.video.push_back(imageInfo);
+            info.videoTime = OTIO_NS::TimeRange(
+                OTIO_NS::RationalTime(0.0, 24.0),
+                OTIO_NS::RationalTime(1.0, 24.0));
+            const uint16_t colors[][3] =
+            {
+                { 48000, 12000, 20000 },
+                { 12000, 20000, 48000 },
+                { 20000, 48000, 12000 }
+            };
+            for (const std::string pixelFormat :
+                {
+                    "yuv420p",
+                    "yuv420p10le",
+                    "yuv420p16le",
+                    "yuv422p10le",
+                    "yuv444p10le",
+                    "yuva420p10le"
+                })
+            {
+                int max = 0;
+                for (const auto& color : colors)
+                {
+                    auto image = ftk::Image::create(imageInfo);
+                    for (size_t i = 0; i < static_cast<size_t>(size.w) * size.h; ++i)
+                    {
+                        for (int c = 0; c < 3; ++c)
+                        {
+                            reinterpret_cast<uint16_t*>(image->getData())[i * 3 + c] = color[c];
+                        }
+                    }
+                    const ftk::Path path(ftk::fromFileSystem(
+                        _getTempDir() / ("FFmpegConversionColorTest-" + pixelFormat + ".mkv")));
+                    {
+                        IOOptions options;
+                        options["FFmpeg/Codec"] = "ffv1";
+                        options["FFmpeg/PixelFormat"] = pixelFormat;
+                        auto write = writePlugin->write(path, info, options);
+                        write->writeVideo(OTIO_NS::RationalTime(0.0, 24.0), image);
+                        write->finish();
+                    }
+                    IOOptions options;
+                    options["FFmpeg/YUVToRGB"] = "1";
+                    auto readPlugin = _context->getSystem<ReadSystem>()->getPlugin(path);
+                    auto read = readPlugin->videoRead(path, options);
+                    FTK_CHECK(read);
+                    const auto data = read->readVideo(OTIO_NS::RationalTime(0.0, 24.0)).get();
+                    FTK_CHECK(data.image);
+                    if (!data.image)
+                    {
+                        continue;
+                    }
+                    const auto& outInfo = data.image->getInfo();
+                    const int channels = ftk::getChannelCount(outInfo.type);
+                    const bool deep = 16 == ftk::getBitDepth(outInfo.type);
+                    // Every row: the rows of 4:2:0 mix the chroma two
+                    // ways.
+                    for (int y = 0; y < size.h; ++y)
+                    {
+                        const size_t i = (static_cast<size_t>(y) * size.w + size.w / 2) * channels;
+                        for (int c = 0; c < 3; ++c)
+                        {
+                            const int v = deep ?
+                                reinterpret_cast<const uint16_t*>(data.image->getData())[i + c] :
+                                data.image->getData()[i + c] * 257;
+                            max = std::max(max, std::abs(v - static_cast<int>(color[c])));
+                        }
+                    }
+                }
+                _print(ftk::Format("{0}: read within {1} of 65535 of the colors written").
+                    arg(pixelFormat).
+                    arg(max));
+                // Within two levels of the file's depth.
+                FTK_CHECK(max <= ("yuv420p" == pixelFormat ? 600 : 150));
             }
         }
 
