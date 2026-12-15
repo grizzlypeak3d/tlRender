@@ -3,6 +3,8 @@
 
 #include <tlRender/Timeline/TimelinePrivate.h>
 
+#include <algorithm>
+#include <cmath>
 #include <filesystem>
 
 #include <tlRender/Timeline/Util.h>
@@ -344,6 +346,75 @@ namespace tl
             }
         }
         return count > 0;
+    }
+
+    MediaTimeMap Timeline::getMediaTimeMap()
+    {
+        FTK_P();
+        MediaTimeMap out;
+        if (!isMediaTimeContinuous())
+        {
+            return out;
+        }
+        const double rate = p.timeRange.duration().rate();
+        std::vector<MediaTimeMap::Piece> pieces;
+        for (const auto& i : _mediaAll())
+        {
+            if (i.rate != rate)
+            {
+                // The media's frames are not the timeline's: there is no
+                // one frame of it for each of them.
+                return out;
+            }
+            MediaTimeMap::Piece piece;
+            piece.timeline = static_cast<int64_t>(std::llround(
+                (i.rangeInParent.start_time() + p.timeRange.start_time()).
+                    rescaled_to(rate).value()));
+            piece.media = static_cast<int64_t>(std::llround(
+                i.trimmedRange.start_time().rescaled_to(rate).value()));
+            piece.count = static_cast<int64_t>(std::llround(
+                i.rangeInParent.duration().rescaled_to(rate).value()));
+            if (piece.count > 0)
+            {
+                pieces.push_back(piece);
+            }
+        }
+        std::sort(
+            pieces.begin(),
+            pieces.end(),
+            [](const MediaTimeMap::Piece& a, const MediaTimeMap::Piece& b)
+            {
+                return a.timeline < b.timeline;
+            });
+        // Pieces that carry on from one another are one piece.
+        std::vector<MediaTimeMap::Piece> merged;
+        for (const auto& piece : pieces)
+        {
+            if (!merged.empty() &&
+                merged.back().timeline + merged.back().count == piece.timeline &&
+                merged.back().media + merged.back().count == piece.media)
+            {
+                merged.back().count += piece.count;
+            }
+            else
+            {
+                merged.push_back(piece);
+            }
+        }
+        // The same times throughout: nothing to map.
+        const bool same = std::all_of(
+            merged.begin(),
+            merged.end(),
+            [](const MediaTimeMap::Piece& piece)
+            {
+                return piece.timeline == piece.media;
+            });
+        if (!same)
+        {
+            out.rate = rate;
+            out.pieces = merged;
+        }
+        return out;
     }
 
     std::optional<OTIO_NS::RationalTime> Timeline::getTimelineTime(

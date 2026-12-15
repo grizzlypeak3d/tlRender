@@ -2089,6 +2089,48 @@ namespace tl
                         // timeline's own time.
                         FTK_CHECK(skipTimeline->isMediaTimeContinuous());
                         FTK_CHECK(gapsTimeline->isMediaTimeContinuous());
+
+                        // The whole correspondence, for keeping what is said
+                        // about a frame with the frame: Skip's is the two
+                        // runs end to end, and with the holes left in the
+                        // times are the media's, so there is nothing to map.
+                        const MediaTimeMap map = skipTimeline->getMediaTimeMap();
+                        FTK_CHECK(!map.isIdentity());
+                        FTK_CHECK(24.0 == map.rate);
+                        FTK_CHECK(2 == map.pieces.size());
+                        if (2 == map.pieces.size())
+                        {
+                            FTK_CHECK((MediaTimeMap::Piece{ 1, 1, 2 }) == map.pieces[0]);
+                            FTK_CHECK((MediaTimeMap::Piece{ 3, 5, 2 }) == map.pieces[1]);
+                        }
+                        const auto time = [](double value)
+                        {
+                            return OTIO_NS::RationalTime(value, 24.0);
+                        };
+                        for (const auto& i : skipped)
+                        {
+                            FTK_CHECK(time(static_cast<double>(i.second)) ==
+                                map.toMedia(time(i.first)));
+                            FTK_CHECK(time(i.first) ==
+                                map.fromMedia(time(static_cast<double>(i.second))));
+                        }
+                        // A frame left out is at the one showing before it;
+                        // one off either end counts on from the end, and
+                        // comes back as it was.
+                        FTK_CHECK(time(2.0) == map.fromMedia(time(3.0)));
+                        FTK_CHECK(time(2.0) == map.fromMedia(time(4.0)));
+                        FTK_CHECK(time(7.0) == map.fromMedia(time(9.0)));
+                        FTK_CHECK(time(9.0) == map.toMedia(time(7.0)));
+                        FTK_CHECK(time(0.0) == map.fromMedia(time(0.0)));
+                        FTK_CHECK(time(0.0) == map.toMedia(time(0.0)));
+                        // A range, by its first and last frames: media 2-5 is
+                        // the two frames either side of the hole.
+                        FTK_CHECK(OTIO_NS::TimeRange(time(2.0), time(2.0)) ==
+                            map.fromMedia(OTIO_NS::TimeRange(time(2.0), time(4.0))));
+                        FTK_CHECK(OTIO_NS::TimeRange(time(2.0), time(4.0)) ==
+                            map.toMedia(OTIO_NS::TimeRange(time(2.0), time(2.0))));
+                        FTK_CHECK(gapsTimeline->getMediaTimeMap().isIdentity());
+                        FTK_CHECK(wideTimeline->getMediaTimeMap().isIdentity());
                     }
 
                     // Without a structural policy a timeline time is the frame
@@ -2197,6 +2239,14 @@ namespace tl
                     _context,
                     ftk::Path(TLRENDER_SAMPLE_DATA, "SingleClip.otio"));
                 FTK_CHECK(single->isMediaTimeContinuous());
+
+                // Nothing to map where media times are not continuous, and
+                // times pass through.
+                FTK_CHECK(cuts->getMediaTimeMap().isIdentity());
+                FTK_CHECK(repeated->getMediaTimeMap().isIdentity());
+                const OTIO_NS::RationalTime time(12.0, 24.0);
+                FTK_CHECK(time == cuts->getMediaTimeMap().toMedia(time));
+                FTK_CHECK(time == cuts->getMediaTimeMap().fromMedia(time));
             }
             catch (const std::exception& e)
             {

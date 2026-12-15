@@ -5,6 +5,7 @@
 
 #include <tlRender/Timeline/Export.h>
 #include <tlRender/Timeline/Audio.h>
+#include <tlRender/Timeline/MediaTimeMap.h>
 #include <tlRender/Timeline/TimelineOptions.h>
 #include <tlRender/IO/SeqDecode.h>
 #include <tlRender/Timeline/Video.h>
@@ -187,6 +188,13 @@ namespace tl
         //! between media, or playing the same media twice, restarts the
         //! numbering.
         TL_TIMELINE_API bool isMediaTimeContinuous() const;
+
+        //! The whole correspondence between the timeline's times and the
+        //! media's, for keeping what is said about a frame with the frame.
+        //! No pieces when media times are not continuous, when the media
+        //! does not run at the timeline's rate, or when the times are the
+        //! same already.
+        TL_TIMELINE_API MediaTimeMap getMediaTimeMap();
 
         ///@}
 

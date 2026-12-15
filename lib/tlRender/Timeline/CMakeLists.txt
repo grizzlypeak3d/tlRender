@@ -14,6 +14,7 @@ set(HEADERS
     Player.h
     PlayerOptions.h
     System.h
+    MediaTimeMap.h
     TimeUnits.h
     Timeline.h
     TimelineOptions.h
@@ -56,6 +57,7 @@ set(SOURCE
     RenderPrivate.cpp
     Scope.cpp
     System.cpp
+    MediaTimeMap.cpp
     TimeUnits.cpp
     Timeline.cpp
     TimelineInit.cpp
