@@ -239,12 +239,14 @@ namespace tl
                     { { "FFmpeg/Codec", "cfhd" } },
                     false,
                     { ".mov" } },
-                // The quality and speed the Academy Software Foundation
-                // encoding guidelines give: the encoder's own default, 35,
-                // is lower than review wants.
+                // The quality, speed and bit depth the Academy Software
+                // Foundation encoding guidelines give: the encoder's own
+                // default quality, 35, is lower than review wants, and ten
+                // bits are in the profile every AV1 decoder plays.
                 { "AV1",
                     { { "FFmpeg/Codec", "libsvtav1" },
-                      { "FFmpeg/CodecOptions", "crf=18 preset=5" } },
+                      { "FFmpeg/CodecOptions", "crf=18 preset=5" },
+                      { "FFmpeg/PixelFormat", "yuv420p10le" } },
                     false,
                     { ".mp4", ".mkv", ".webm" } },
                 // For where a movie cannot go: reference boards, design

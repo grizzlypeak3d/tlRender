@@ -41,10 +41,12 @@ namespace tl
 
         const std::vector<WritePreset>& getWritePresets()
         {
-            // The quality settings are the guidelines': the encoders' own
-            // defaults are lower than review wants. The pixel format is
-            // not: the guidelines prefer ten bits, and these are eight,
-            // which is what plays everywhere.
+            // The settings are the guidelines': the encoders' own quality
+            // defaults are lower than review wants, and ten bits band less
+            // than eight at about the size. H.264 is the exception, at
+            // eight bits: ten is a profile that hardware decoders and some
+            // browsers do not play, and H.264 is the one chosen to play
+            // everywhere.
             //
             // References:
             // https://academysoftwarefoundation.github.io/EncodingGuidelines/
@@ -55,15 +57,15 @@ namespace tl
                       "-pix_fmt", "yuv420p", "-movflags", "+faststart" } },
                 { "H.265",
                     { "-codec:v", "libx265", "-preset", "slow", "-crf", "22",
-                      "-pix_fmt", "yuv420p", "-tag:v", "hvc1",
+                      "-pix_fmt", "yuv420p10le", "-tag:v", "hvc1",
                       "-movflags", "+faststart" } },
                 { "VP9",
                     { "-codec:v", "libvpx-vp9", "-crf", "22", "-b:v", "0",
                       "-quality", "good", "-cpu-used", "2", "-row-mt", "1",
-                      "-pix_fmt", "yuv420p" } },
+                      "-pix_fmt", "yuv420p10le" } },
                 { "AV1",
                     { "-codec:v", "libsvtav1", "-crf", "18", "-preset", "5",
-                      "-pix_fmt", "yuv420p" } }
+                      "-pix_fmt", "yuv420p10le" } }
             };
             return presets;
         }
