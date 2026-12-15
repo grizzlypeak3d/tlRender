@@ -108,6 +108,61 @@ namespace tl
                 return AVRational{ 0, 1 };
             }
 
+            //! The rate a GIF was made at, from its frame count and the sum
+            //! of its frames' delays. A delay is a whole number of
+            //! hundredths of a second, so at 24 frames a second the delays
+            //! are 4, 4, 5, ... and only their sum says 24: every delay the
+            //! same is that rate as stored, 25 for delays of 4; otherwise
+            //! the rate whose frames add up to the length to within the
+            //! rounding, a whole standard rate before an NTSC one before
+            //! any whole rate; otherwise the average.
+            AVRational gifRate(const AVStream* stream)
+            {
+                AVRational out = { 0, 1 };
+                const int64_t frames = stream->nb_frames;
+                const int64_t duration = stream->duration;
+                if (frames < 1 ||
+                    AV_NOPTS_VALUE == duration ||
+                    duration < 1 ||
+                    stream->time_base.num != 1 ||
+                    stream->time_base.den != 100)
+                {
+                    return out;
+                }
+                if (0 == duration % frames)
+                {
+                    av_reduce(&out.num, &out.den, 100, duration / frames, INT_MAX);
+                    return out;
+                }
+                const double average = 100.0 * frames / static_cast<double>(duration);
+                const auto fits = [frames, duration](const AVRational& rate)
+                    {
+                        return std::abs(100.0 * frames / av_q2d(rate) - duration) <= 1.0;
+                    };
+                for (const auto& rates : {
+                    std::vector<AVRational>{ { 24, 1 }, { 25, 1 }, { 30, 1 }, { 48, 1 }, { 50, 1 }, { 60, 1 } },
+                    std::vector<AVRational>{ { 24000, 1001 }, { 30000, 1001 }, { 48000, 1001 }, { 60000, 1001 } },
+                    std::vector<AVRational>{ { static_cast<int>(std::lround(average)), 1 } } })
+                {
+                    for (const AVRational& rate : rates)
+                    {
+                        if (rate.num > 0 &&
+                            fits(rate) &&
+                            (0 == out.num ||
+                                std::abs(av_q2d(rate) - average) < std::abs(av_q2d(out) - average)))
+                        {
+                            out = rate;
+                        }
+                    }
+                    if (out.num > 0)
+                    {
+                        return out;
+                    }
+                }
+                av_reduce(&out.num, &out.den, 100 * frames, duration, INT_MAX);
+                return out;
+            }
+
             //! The frames of a WebP: one for each ANMF chunk of an animation,
             //! one for a still; zero for what is not a WebP.
             size_t countWebPFrames(const uint8_t* p, size_t size)
@@ -886,26 +941,38 @@ namespace tl
                     // frame is then within a field of its own tick.
                     _avSpeed = av_guess_frame_rate(_avFormatContext, avVideoStream, nullptr);
                     bool measured = false;
+                    const bool gif = AV_CODEC_ID_GIF == avVideoStream->codecpar->codec_id;
                     {
                         const AVRational frames = measuredRate(avVideoStream);
                         AVRational rate = frames.num > 0 ?
                             standardRate(av_q2d(frames)) :
                             AVRational{ 0, 1 };
                         // A GIF stores how long each frame lasts, in
-                        // hundredths of a second, and FFmpeg's guess is
-                        // that clock: 100 frames a second. Most rates are
-                        // not a whole number of hundredths, so the frames'
-                        // rate is taken as it is when it is not a standard
-                        // one: 100/17 for a GIF made at 6 frames a second
-                        // (DJV #992).
-                        if (0 == rate.num &&
-                            frames.num > 0 &&
-                            AV_CODEC_ID_GIF == avVideoStream->codecpar->codec_id)
+                        // hundredths of a second, and FFmpeg's guess can be
+                        // that clock, 100 frames a second (DJV #992), and
+                        // its average the rate of the delay rounded down,
+                        // 25 for a GIF made at 24 (DJV #998). The rate is
+                        // worked out from the frame count and the length
+                        // instead, and taken however close the guess is:
+                        // 30000/1001 rather than 30.
+                        bool exact = false;
+                        if (gif)
                         {
-                            rate = frames;
+                            const AVRational gifFrames = gifRate(avVideoStream);
+                            if (gifFrames.num > 0)
+                            {
+                                rate = gifFrames;
+                                exact = true;
+                            }
+                            else if (0 == rate.num)
+                            {
+                                rate = frames;
+                            }
                         }
                         if (rate.num > 0 &&
-                            std::abs(av_q2d(rate) - av_q2d(_avSpeed)) / av_q2d(rate) >= .005)
+                            (exact ?
+                                av_cmp_q(rate, _avSpeed) != 0 :
+                                std::abs(av_q2d(rate) - av_q2d(_avSpeed)) / av_q2d(rate) >= .005))
                         {
                             _log(ftk::Format("Frame rate {0}, from the frames, rather than {1}: \"{2}\"").
                                 arg(av_q2d(rate)).
@@ -925,7 +992,14 @@ namespace tl
                     // tick, running ahead until the next seek pulled it
                     // back.
                     std::size_t sequenceSize = 0;
-                    if (avVideoStream->nb_frames > 0 && !measured)
+                    if (gif && avVideoStream->nb_frames > 0)
+                    {
+                        // A GIF's header says how many frames it has, and
+                        // its rate is the one they fit: by its length, the
+                        // delays' rounding added a frame to a short one.
+                        sequenceSize = avVideoStream->nb_frames;
+                    }
+                    else if (avVideoStream->nb_frames > 0 && !measured)
                     {
                         // The count, and no less than the length: a
                         // movie that skips frames -- a phone's, a screen

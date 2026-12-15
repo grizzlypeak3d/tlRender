@@ -56,6 +56,11 @@ namespace tl
             bool rescale16 = false;
             std::vector<uint16_t> rescale16Data;
             Quantizer quantizer;
+            //! The first frame's palette and the last frame's; see
+            //! writeVideo().
+            QuantizePalette quantizeFirst;
+            QuantizePalette quantizeLast;
+            bool quantizeStarted = false;
 
             AVCodecContext* avAudioCodecContext = nullptr;
             AVStream* avAudioStream = nullptr;
@@ -1234,6 +1239,32 @@ namespace tl
                     p.avFrame->data[0],
                     p.avFrame->linesize[0],
                     palette);
+                // The GIF encoder keeps the first frame's palette for the
+                // file, and of a frame with that palette writes only the
+                // pixels whose indices differ from the frame's before. It
+                // does not ask whether the frame before had that palette:
+                // after a frame with another, the same index is another
+                // color, and where the indices agreed the earlier picture
+                // was left showing -- all of it, for a black frame after
+                // one flat color in a movie that started on black. The
+                // palette's transparent entry has no color to keep, so
+                // there such a frame's palette is made to differ from the
+                // first, and the encoder writes the frame whole.
+                const bool first = !p.quantizeStarted;
+                if (first)
+                {
+                    p.quantizeFirst = palette;
+                    p.quantizeStarted = true;
+                }
+                const bool whole =
+                    !first &&
+                    palette == p.quantizeFirst &&
+                    p.quantizeLast != p.quantizeFirst;
+                p.quantizeLast = palette;
+                if (whole)
+                {
+                    palette[quantizeColorsMax - 1] ^= 0x00000001;
+                }
                 memcpy(p.avFrame->data[1], palette.data(), palette.size() * sizeof(uint32_t));
             }
             else
