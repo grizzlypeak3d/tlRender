@@ -135,6 +135,14 @@ namespace tl
         //! Get the video encoding presets.
         TL_IO_API const std::vector<WritePreset>& getWritePresets();
 
+        //! Get the YUV matrix for a file whose caller names none, by
+        //! FFmpeg's name: BT.2020's for BT.2020 primaries, or else the
+        //! one a reader takes from the size.
+        TL_IO_API std::string getWriteMatrix(
+            const std::string& primaries,
+            const std::string& pixelFormat,
+            const ftk::Size2I&);
+
         //! What the command line writer converts the frames to and
         //! describes the file as.
         struct TL_IO_API_TYPE WriteColor
@@ -164,7 +172,8 @@ namespace tl
         //!   only where there is no zscale.
         //! * The chroma of 4:2:2 and 4:2:0 is put on the left luma sample
         //!   of each pair, where readers take it to be, and centered for
-        //!   JPEG.
+        //!   JPEG. HDR10 (PQ) 4:2:0 from x265 is put on the top left luma
+        //!   sample of each four, and the stream says so.
         //! * The primaries and transfer function are set on the frames,
         //!   with setparams: from FFmpeg 7.1 the flags that name them are
         //!   ignored, and a file written with the flags alone says

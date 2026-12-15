@@ -152,6 +152,21 @@ namespace tl
             }
         }
 
+        std::string getWriteMatrix(
+            const std::string& primaries,
+            const std::string& pixelFormat,
+            const ftk::Size2I& size)
+        {
+            // BT.2020's primaries are written with its matrix, which is
+            // what HDR10 is, and the stream says so. Not JPEG's full range
+            // formats, which are read as BT.601 whatever is said.
+            if ("bt2020" == primaries && !startsWith(pixelFormat, "yuvj"))
+            {
+                return "bt2020nc";
+            }
+            return size.w >= 1280 || size.h > 576 ? "bt709" : "smpte170m";
+        }
+
         std::vector<std::string> getWriteColorArgs(const WriteColor& value)
         {
             std::vector<std::string> out;
@@ -191,6 +206,15 @@ namespace tl
             getSubsampling(value.pixelFormat, w, h);
             const bool centered =
                 full || "mjpeg" == value.codec || "ljpeg" == value.codec;
+            // HDR10 from x265: BT.2020 puts the chroma of 4:2:0 on the top
+            // left luma sample of each four, and x265 says so in the
+            // stream, which a reader needs to find it there. Only where
+            // the encoder is known to say it: H.264's is misread on macOS,
+            // and the hardware HEVC encoders do not write it.
+            const bool topLeft =
+                !centered && w > 1 && h > 1 &&
+                "libx265" == value.codec &&
+                "smpte2084" == value.transfer;
 
             // What zscale calls the matrix, where it has it.
             static const std::map<std::string, std::string> zscaleMatrices =
@@ -231,7 +255,7 @@ namespace tl
                     // records one records this rather than a guess (VP9 in
                     // MP4 is otherwise marked as the top left). Not for
                     // 4:2:2, where "left" is recorded as a 4:2:0 position.
-                    filter += ":chromal=left";
+                    filter += topLeft ? ":chromal=topleft" : ":chromal=left";
                 }
                 if (value.input16 && is8Bit(value.pixelFormat))
                 {
@@ -258,7 +282,7 @@ namespace tl
                     filter += ":out_h_chr_pos=0";
                     if (h > 1)
                     {
-                        filter += ":out_v_chr_pos=128";
+                        filter += topLeft ? ":out_v_chr_pos=0" : ":out_v_chr_pos=128";
                     }
                     filter += ":flags=bicubic+accurate_rnd+full_chroma_inp";
                 }
@@ -267,6 +291,10 @@ namespace tl
                 filter +=
                     ",setparams=colorspace=" + value.matrix +
                     ":range=" + range + setparams;
+                if (topLeft)
+                {
+                    filter += ":chroma_location=topleft";
+                }
             }
             else if (!setparams.empty())
             {
@@ -386,16 +414,6 @@ namespace tl
             {
                 color.transfer = i->second;
             }
-            if (auto i = info.tags.find("Color Matrix"); i != info.tags.end())
-            {
-                color.matrix = i->second;
-            }
-            else
-            {
-                color.matrix = imageInfo.size.w >= 1280 || imageInfo.size.h > 576 ?
-                    "bt709" :
-                    "smpte170m";
-            }
             for (const auto* args : { &presetArgs, &extraArgs })
             {
                 for (size_t i = 0; i + 1 < args->size(); ++i)
@@ -410,6 +428,17 @@ namespace tl
                         color.codec = (*args)[i + 1];
                     }
                 }
+            }
+            if (auto i = info.tags.find("Color Matrix"); i != info.tags.end())
+            {
+                color.matrix = i->second;
+            }
+            else
+            {
+                color.matrix = getWriteMatrix(
+                    color.primaries,
+                    color.pixelFormat,
+                    imageInfo.size);
             }
             color.input16 =
                 ftk::ImageType::L_U16 == imageInfo.type ||

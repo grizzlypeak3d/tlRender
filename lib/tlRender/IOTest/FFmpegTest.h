@@ -40,6 +40,7 @@ namespace tl
             void _pixelAspectRatio();
             void _streamTags();
             void _hdrData();
+            void _hdrWrite();
             void _pulldown();
             void _droppedFrames();
             void _presets();

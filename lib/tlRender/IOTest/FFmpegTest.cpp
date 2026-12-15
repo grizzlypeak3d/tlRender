@@ -64,6 +64,7 @@ namespace tl
             _pixelAspectRatio();
             _streamTags();
             _hdrData();
+            _hdrWrite();
             _pulldown();
             _droppedFrames();
             _presets();
@@ -755,6 +756,29 @@ namespace tl
                 "zscale=matrix=709:range=limited:filter=lanczos,"
                 "format=yuv422p10le,"
                 "setparams=color_primaries=bt709:color_trc=iec61966-2-1" == vf(color));
+            // HDR10 from x265 is on the top left luma sample, and nothing
+            // else is: not SDR, and not another encoder.
+            color.pixelFormat = "yuv420p10le";
+            color.codec = "libx265";
+            color.matrix = "bt2020nc";
+            color.primaries = "bt2020";
+            color.transfer = "smpte2084";
+            FTK_CHECK(0 == vf(color).find("zscale=matrix=2020_ncl:range=limited:filter=lanczos:chromal=topleft,"));
+            color.zscale = false;
+            FTK_CHECK(vf(color).find(":out_h_chr_pos=0:out_v_chr_pos=0:") != std::string::npos);
+            FTK_CHECK(vf(color).find(":chroma_location=topleft") != std::string::npos);
+            color.zscale = true;
+            color.codec = "hevc_videotoolbox";
+            FTK_CHECK(vf(color).find(":chromal=left,") != std::string::npos);
+            color.codec = "libx265";
+            color.transfer = "iec61966-2-1";
+            FTK_CHECK(vf(color).find(":chromal=left,") != std::string::npos);
+            color.pixelFormat = "yuv422p10le";
+            color.transfer = "smpte2084";
+            FTK_CHECK(vf(color).find("chromal") == std::string::npos);
+            color.matrix = "bt709";
+            color.primaries = "bt709";
+            color.transfer = "iec61966-2-1";
             // JPEG: full range, and centered.
             color.input16 = false;
             color.matrix = "bt470bg";
@@ -779,6 +803,12 @@ namespace tl
             FTK_CHECK(
                 "scale=out_color_matrix=bt601:out_range=tv,"
                 "setparams=colorspace=smpte170m:range=tv" == vf(color));
+            // The matrix when none is named: BT.2020's with its
+            // primaries, or else by the size.
+            FTK_CHECK("bt2020nc" == ffmpeg_cmd::getWriteMatrix("bt2020", "yuv420p10le", ftk::Size2I(1920, 1080)));
+            FTK_CHECK("bt709" == ffmpeg_cmd::getWriteMatrix("bt709", "yuv420p10le", ftk::Size2I(1920, 1080)));
+            FTK_CHECK("smpte170m" == ffmpeg_cmd::getWriteMatrix("", "yuv420p", ftk::Size2I(720, 480)));
+            FTK_CHECK("bt709" == ffmpeg_cmd::getWriteMatrix("bt2020", "yuvj420p", ftk::Size2I(1920, 1080)));
             // RGB is written as it is.
             color.pixelFormat = "gbrp10le";
             color.zscale = true;
@@ -1944,6 +1974,131 @@ namespace tl
                 FTK_CHECK(defaults.primaries == hdr.primaries);
                 av_frame_free(&frame);
             }
+        }
+
+        void FFmpegTest::_hdrWrite()
+        {
+            // A picture said to be BT.2020 and PQ is written with BT.2020's
+            // matrix, which the file says, and reads back the colors it
+            // was given: with the matrix guessed from the size it was
+            // BT.709's.
+            auto writePlugin = _context->getSystem<WriteSystem>()->getPlugin<ffmpeg::WritePlugin>();
+            const auto& codecs = writePlugin->getCodecs();
+            if (std::find(codecs.begin(), codecs.end(), "ffv1") == codecs.end())
+            {
+                _print("Skipped: no FFV1 encoder");
+                return;
+            }
+            const ftk::Size2I size(64, 32);
+            const ftk::ImageInfo imageInfo(size, ftk::ImageType::RGB_U16);
+            auto image = ftk::Image::create(imageInfo);
+            const uint16_t color[3] = { 48000, 12000, 20000 };
+            for (size_t i = 0; i < static_cast<size_t>(size.w) * size.h; ++i)
+            {
+                for (int c = 0; c < 3; ++c)
+                {
+                    reinterpret_cast<uint16_t*>(image->getData())[i * 3 + c] = color[c];
+                }
+            }
+            IOInfo info;
+            info.video.push_back(imageInfo);
+            info.videoTime = OTIO_NS::TimeRange(
+                OTIO_NS::RationalTime(0.0, 24.0),
+                OTIO_NS::RationalTime(1.0, 24.0));
+            info.tags["Color Primaries"] = "bt2020";
+            info.tags["Color Transfer"] = "smpte2084";
+            const auto check = [this, &size, &color](
+                const ftk::Path& path,
+                const std::string& name,
+                int tolerance,
+                ftk::ChromaLocation chromaLocation)
+            {
+                auto readPlugin = _context->getSystem<ReadSystem>()->getPlugin(path);
+                {
+                    IOOptions options;
+                    options["FFmpeg/CommandLine"] = "Never";
+                    options["FFmpeg/YUVToRGB"] = "0";
+                    auto read = readPlugin->videoRead(path, options);
+                    FTK_CHECK(read);
+                    const IOInfo readInfo = read->getInfo().get();
+                    const auto matrix = readInfo.tags.find("Color Matrix");
+                    FTK_CHECK(matrix != readInfo.tags.end() && "bt2020nc" == matrix->second);
+                    const auto data = read->readVideo(OTIO_NS::RationalTime(0.0, 24.0)).get();
+                    FTK_CHECK(data.image);
+                    if (data.image)
+                    {
+                        FTK_CHECK(ftk::YUVCoefficients::BT2020 == data.image->getInfo().yuvCoefficients);
+                        FTK_CHECK(chromaLocation == data.image->getInfo().chromaLocation);
+                        const uint16_t* yuv = reinterpret_cast<const uint16_t*>(data.image->getData());
+                        const size_t luma = static_cast<size_t>(size.w) * size.h;
+                        const size_t chroma = luma / 4;
+                        const size_t c = static_cast<size_t>(size.h / 4) * (size.w / 2) + size.w / 4;
+                        _print(ftk::Format("{0}: {1}, Y {2} Cb {3} Cr {4}").
+                            arg(name).
+                            arg(data.image->getInfo().type).
+                            arg(yuv[luma / 2 + size.w / 2]).
+                            arg(yuv[luma + c]).
+                            arg(yuv[luma + chroma + c]));
+                    }
+                }
+                IOOptions options;
+                options["FFmpeg/CommandLine"] = "Never";
+                options["FFmpeg/YUVToRGB"] = "1";
+                auto read = readPlugin->videoRead(path, options);
+                FTK_CHECK(read);
+                const auto data = read->readVideo(OTIO_NS::RationalTime(0.0, 24.0)).get();
+                FTK_CHECK(data.image);
+                if (!data.image)
+                {
+                    return;
+                }
+                const auto& outInfo = data.image->getInfo();
+                FTK_CHECK(16 == ftk::getBitDepth(outInfo.type));
+                const int channels = ftk::getChannelCount(outInfo.type);
+                const uint16_t* p = reinterpret_cast<const uint16_t*>(data.image->getData()) +
+                    (static_cast<size_t>(size.h / 2) * size.w + size.w / 2) * channels;
+                _print(ftk::Format("{0}: {1} {2} {3} written, {4} {5} {6} read").
+                    arg(name).
+                    arg(color[0]).arg(color[1]).arg(color[2]).
+                    arg(p[0]).arg(p[1]).arg(p[2]));
+                for (int c = 0; c < 3; ++c)
+                {
+                    FTK_CHECK(std::abs(static_cast<int>(p[c]) - static_cast<int>(color[c])) <= tolerance);
+                }
+            };
+            {
+                const ftk::Path path(ftk::fromFileSystem(_getTempDir() / "FFmpegHDRWriteTest.mkv"));
+                {
+                    IOOptions options;
+                    options["FFmpeg/Codec"] = "ffv1";
+                    options["FFmpeg/PixelFormat"] = "yuv420p10le";
+                    auto write = writePlugin->write(path, info, options);
+                    write->writeVideo(OTIO_NS::RationalTime(0.0, 24.0), image);
+                    write->finish();
+                }
+                // Within two ten bit levels.
+                check(path, "ffv1 yuv420p10le, BT.2020 PQ", 150, ftk::ChromaLocation::Left);
+            }
+
+            // The command line writer the same, and HDR10 from x265 with
+            // its chroma on the top left luma sample, said in the stream.
+            const auto encoders = ffmpeg_cmd::getEncoders(IOOptions(), nullptr);
+            if (std::find(encoders.begin(), encoders.end(), "libx265") == encoders.end())
+            {
+                _print("Skipped: the FFmpeg command line has no x265 encoder");
+                return;
+            }
+            const ftk::Path path(ftk::fromFileSystem(_getTempDir() / "FFmpegHDRWriteTest-cmd.mp4"));
+            {
+                IOOptions options;
+                options["FFmpeg/WriteCommandLine"] = "1";
+                options["FFmpeg/WritePreset"] = "H.265";
+                options["FFmpeg/WriteArgs"] = "-pix_fmt yuv420p10le -x265-params log-level=error";
+                auto write = writePlugin->write(path, info, options);
+                write->writeVideo(OTIO_NS::RationalTime(0.0, 24.0), image);
+                write->finish();
+            }
+            check(path, "Command line H.265, BT.2020 PQ", 600, ftk::ChromaLocation::TopLeft);
         }
 
         void FFmpegTest::_streamTags()

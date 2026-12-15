@@ -442,16 +442,28 @@ namespace tl
             // FFV1 and MJPEG have nowhere of their own to keep one, so the
             // tag may not reach the file; converting with the reader's guess
             // means the file reads back the way it was written either way.
-            const ftk::YUVCoefficients yuvCoefficients = toYUVCoefficients(
-                p.avCodecContext->colorspace,
-                p.avCodecContext->pix_fmt,
-                videoInfo.size);
+            //
+            // BT.2020's primaries are the exception: they are written with
+            // BT.2020's matrix, which is what HDR10 is, and the encoders
+            // that write it say so in the stream. Not JPEG's full range
+            // formats, which are read as BT.601 whatever is said.
             const AVPixFmtDescriptor* outputDesc =
                 av_pix_fmt_desc_get(p.avCodecContext->pix_fmt);
             const bool yuvOutput =
                 outputDesc &&
                 !(outputDesc->flags & AV_PIX_FMT_FLAG_RGB) &&
                 outputDesc->nb_components >= 3;
+            if (yuvOutput &&
+                AVCOL_SPC_UNSPECIFIED == p.avCodecContext->colorspace &&
+                AVCOL_PRI_BT2020 == p.avCodecContext->color_primaries &&
+                !isFullRange(AVCOL_RANGE_UNSPECIFIED, p.avCodecContext->pix_fmt))
+            {
+                p.avCodecContext->colorspace = AVCOL_SPC_BT2020_NCL;
+            }
+            const ftk::YUVCoefficients yuvCoefficients = toYUVCoefficients(
+                p.avCodecContext->colorspace,
+                p.avCodecContext->pix_fmt,
+                videoInfo.size);
             if (yuvOutput)
             {
                 if (AVCOL_SPC_UNSPECIFIED == p.avCodecContext->colorspace)
