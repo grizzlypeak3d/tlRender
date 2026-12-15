@@ -834,10 +834,12 @@ namespace tl
         void FFmpegTest::_gifRate()
         {
             // A GIF stores each frame's delay in hundredths of a second, so
-            // a GIF made at 6 frames a second holds 17/100 a frame. It reads
-            // back at that rate, 100/17, rather than at the 100 of the
-            // delays' clock (DJV #992); one made at 24 reads at the 25 its
-            // delays say.
+            // two frames made at 6 frames a second hold 17/100 each and
+            // read back at that rate, 100/17, rather than at the 100 of the
+            // delays' clock (DJV #992); two made at 24 hold 4/100 each, the
+            // same file as two made at 25. With more frames the delays say
+            // the rate, 4, 4, 5, ... at 24, and the GIF reads back at the
+            // rate it was made at, a frame for each written (DJV #998).
             auto writePlugin = _context->getSystem<WriteSystem>()->getPlugin<ffmpeg::WritePlugin>();
             IOOptions options;
             bool available = false;
@@ -854,28 +856,58 @@ namespace tl
                 _print("Skipped: no GIF encoder in this build");
                 return;
             }
+            struct Rate
+            {
+                double made = 0.0;
+                int frameCount = 0;
+                double read = 0.0;
+            };
             const ftk::ImageInfo imageInfo(32, 24, ftk::ImageType::RGB_U8);
-            for (const auto& rates : std::vector<std::pair<double, double> >{
-                { 3.0, 100.0 / 33.0 },
-                { 6.0, 100.0 / 17.0 },
-                { 12.0, 12.5 },
-                { 24.0, 25.0 } })
+            int index = 0;
+            for (const auto& rates : std::vector<Rate>{
+                { 3.0, 2, 100.0 / 33.0 },
+                { 6.0, 2, 100.0 / 17.0 },
+                { 12.0, 2, 12.5 },
+                { 24.0, 2, 25.0 },
+                { 6.0, 12, 6.0 },
+                { 12.0, 7, 12.0 },
+                { 15.0, 4, 15.0 },
+                { 24.0, 4, 24.0 },
+                { 24.0, 7, 24.0 },
+                { 24.0, 48, 24.0 },
+                { 25.0, 50, 25.0 },
+                { 30.0, 10, 30.0 },
+                { 60.0, 9, 60.0 },
+                { 24000.0 / 1001.0, 600, 24000.0 / 1001.0 },
+                { 30000.0 / 1001.0, 600, 30000.0 / 1001.0 } })
             {
                 const ftk::Path path(ftk::fromFileSystem(
-                    _getTempDir() / ftk::Format("FFmpegGIFRateTest{0}.gif").arg(rates.first).str()));
-                const int frameCount = 2;
+                    _getTempDir() / ftk::Format("FFmpegGIFRateTest{0}.gif").arg(index++).str()));
+                const int frameCount = rates.frameCount;
                 IOInfo info;
                 info.video.push_back(imageInfo);
                 info.videoTime = OTIO_NS::TimeRange(
-                    OTIO_NS::RationalTime(0.0, rates.first),
-                    OTIO_NS::RationalTime(frameCount, rates.first));
+                    OTIO_NS::RationalTime(0.0, rates.made),
+                    OTIO_NS::RationalTime(frameCount, rates.made));
                 {
                     auto write = writePlugin->write(path, info, options);
                     for (int i = 0; i < frameCount; ++i)
                     {
+                        // A color for each frame, far from its neighbors'.
+                        // They come round again after 256 frames, so the
+                        // longer GIFs have frames with the first frame's
+                        // palette after a frame with another: written
+                        // whole, where the encoder left the frame before
+                        // showing.
                         auto image = ftk::Image::create(imageInfo);
-                        std::memset(image->getData(), i * 200, image->getByteCount());
-                        write->writeVideo(OTIO_NS::RationalTime(i, rates.first), image);
+                        uint8_t* p = image->getData();
+                        for (size_t j = 0; j < image->getByteCount(); j += 3)
+                        {
+                            p[j] = (i * 97) % 256;
+                            p[j + 1] = (i * 61) % 256;
+                            p[j + 2] = (i * 29) % 256;
+                        }
+                        write->writeVideo(OTIO_NS::RationalTime(i, rates.made), image);
                     }
                 }
                 auto readPlugin = _context->getSystem<ReadSystem>()->getPlugin(path);
@@ -901,12 +933,29 @@ namespace tl
                         {
                             const double rate = readInfo.videoTime->duration().rate();
                             const double frames = readInfo.videoTime->duration().value();
-                            _print(ftk::Format("GIF made at {0}: {1} frames at {2}").
-                                arg(rates.first).
+                            int wrong = 0;
+                            for (int i = 0; i < frameCount; ++i)
+                            {
+                                const auto video = read->readVideo(
+                                    readInfo.videoTime->start_time() +
+                                    OTIO_NS::RationalTime(i, rate)).get();
+                                if (!video.image ||
+                                    std::abs(video.image->getData()[0] - (i * 97) % 256) > 12 ||
+                                    std::abs(video.image->getData()[1] - (i * 61) % 256) > 12 ||
+                                    std::abs(video.image->getData()[2] - (i * 29) % 256) > 12)
+                                {
+                                    ++wrong;
+                                }
+                            }
+                            _print(ftk::Format("GIF of {0} frames made at {1}: {2} frames at {3}, {4} wrong").
+                                arg(frameCount).
+                                arg(rates.made).
                                 arg(frames).
-                                arg(rate));
-                            FTK_CHECK(std::abs(rate - rates.second) / rates.second < .001);
+                                arg(rate).
+                                arg(wrong));
+                            FTK_CHECK(std::abs(rate - rates.read) / rates.read < .0001);
                             FTK_CHECK(frameCount == static_cast<int>(std::round(frames)));
+                            FTK_CHECK(0 == wrong);
                         }
                     }
                 }
