@@ -92,6 +92,32 @@ namespace tl
             0 == value.compare(0, 6, "Audio/");
     }
 
+    std::string getByteSizeLabel(uint64_t value)
+    {
+        std::stringstream ss;
+        ss << std::fixed;
+        if (value >= 1000000000)
+        {
+            ss.precision(2);
+            ss << value / 1000000000.0 << " GB";
+        }
+        else if (value >= 1000000)
+        {
+            ss.precision(1);
+            ss << value / 1000000.0 << " MB";
+        }
+        else if (value >= 1000)
+        {
+            ss.precision(1);
+            ss << value / 1000.0 << " kB";
+        }
+        else
+        {
+            ss << value << (1 == value ? " byte" : " bytes");
+        }
+        return ss.str();
+    }
+
     bool getDataWindow(
         const ftk::ImageTags& tags,
         ftk::Box2I& dataWindow,

@@ -171,6 +171,10 @@ namespace tl
     //! written into another file, which has details of its own.
     TL_IO_API bool isSourceTag(const std::string&);
 
+    //! Get a label for a size in bytes: "512 bytes", "2.4 kB", "24.4 MB",
+    //! "1.25 GB". The units are decimal, as those of a bit rate are.
+    TL_IO_API std::string getByteSizeLabel(uint64_t);
+
     //! Options.
     //!
     //! A plugin's own keys are "Plugin/Option"; the bare keys are for any

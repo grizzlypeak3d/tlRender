@@ -2177,6 +2177,10 @@ namespace tl
                 const IOInfo info = read->getInfo().get();
                 FTK_CHECK("QuickTime / MOV" == tag(info.tags, "File/Format"));
                 FTK_CHECK(0 == tag(info.tags, "File/Streams").find("video (prores)"));
+                // How large the file is.
+                FTK_CHECK(
+                    getByteSizeLabel(std::filesystem::file_size(ftk::toFileSystem(path.get()))) ==
+                    tag(info.tags, "File/Size"));
                 FTK_CHECK("Proxy" == tag(info.tags, "Video/Profile"));
                 FTK_CHECK("apco" == tag(info.tags, "Video/Codec Tag"));
                 FTK_CHECK("Progressive" == tag(info.tags, "Video/Field Order"));

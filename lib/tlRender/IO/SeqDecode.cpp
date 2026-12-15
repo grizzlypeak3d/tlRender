@@ -41,6 +41,39 @@ namespace tl
             out.offset = mem.offset;
             return out;
         }
+
+        //! The tag for how large a file is: the file's size for a file on
+        //! its own, the frame's for a file of a sequence, whose frames each
+        //! have their own. From the memory when the file is in memory, a
+        //! member of a bundle; nothing for a file whose size cannot be
+        //! found.
+        void sizeTag(
+            ftk::ImageTags& tags,
+            bool seq,
+            const std::string& fileName,
+            const ftk::MemFile* mem)
+        {
+            uint64_t size = 0;
+            if (mem)
+            {
+                size = mem->size;
+            }
+            else
+            {
+                std::error_code error;
+                const auto fileSize = std::filesystem::file_size(
+                    ftk::toFileSystem(fileName),
+                    error);
+                if (!error)
+                {
+                    size = fileSize;
+                }
+            }
+            if (size > 0)
+            {
+                tags[seq ? "File/Frame Size" : "File/Size"] = getByteSizeLabel(size);
+            }
+        }
     }
 
     void SeqDecode::_init(
@@ -138,12 +171,18 @@ namespace tl
             // Not a sequence, so there is one file to probe -- and it still
             // comes from the bundle when there is one.
             const ftk::MemFile* mem = _memFile(0);
+            IOInfo out;
             if (mem && !mem->p)
             {
                 const ftk::MemFile read = readWindow(*mem);
-                return _decode->getInfo(_path.getFileName(true), &read);
+                out = _decode->getInfo(_path.getFileName(true), &read);
             }
-            return _decode->getInfo(_path.getFileName(true), mem);
+            else
+            {
+                out = _decode->getInfo(_path.getFileName(true), mem);
+            }
+            sizeTag(out.tags, false, _path.getFileName(true), mem);
+            return out;
         }
 
         // The first frame that is actually there. Usually that is the frame
@@ -170,12 +209,18 @@ namespace tl
             }
             try
             {
+                IOInfo out;
                 if (mem && !mem->p)
                 {
                     const ftk::MemFile read = readWindow(*mem);
-                    return _decode->getInfo(fileName, &read);
+                    out = _decode->getInfo(fileName, &read);
                 }
-                return _decode->getInfo(fileName, mem);
+                else
+                {
+                    out = _decode->getInfo(fileName, mem);
+                }
+                sizeTag(out.tags, true, fileName, mem);
+                return out;
             }
             catch (const std::exception&)
             {
@@ -268,6 +313,12 @@ namespace tl
             }
         }
         VideoData out = _decode->readVideo(name, mem, time, options);
+        if (out.image)
+        {
+            ftk::ImageTags tags = out.image->getTags();
+            sizeTag(tags, !reuse, name, mem);
+            out.image->setTags(tags);
+        }
         if (reuse && out.image)
         {
             std::unique_lock<std::mutex> lock(_cacheMutex);

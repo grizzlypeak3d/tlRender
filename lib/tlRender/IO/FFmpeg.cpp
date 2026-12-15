@@ -342,6 +342,14 @@ namespace tl
             {
                 tags["File/Bit Rate"] = getBitRateLabel(avFormatContext->bit_rate);
             }
+            if (avFormatContext->pb)
+            {
+                const int64_t size = avio_size(avFormatContext->pb);
+                if (size > 0)
+                {
+                    tags["File/Size"] = getByteSizeLabel(size);
+                }
+            }
             std::vector<std::string> streams;
             for (unsigned int i = 0; i < avFormatContext->nb_streams; ++i)
             {

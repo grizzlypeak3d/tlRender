@@ -294,6 +294,15 @@ namespace tl
             FTK_CHECK(seqInfo.videoTime->duration().value() == frameCount);
             FTK_CHECK(!seqInfo.video.empty());
 
+            // And how large its first frame is, each frame saying its own.
+            const auto tag = [](const ftk::ImageTags& tags, const std::string& key)
+            {
+                const auto i = tags.find(key);
+                return i != tags.end() ? i->second : std::string("<none>");
+            };
+            FTK_CHECK(getByteSizeLabel(bytes[0].size()) == tag(seqInfo.tags, "File/Frame Size"));
+            FTK_CHECK("<none>" == tag(seqInfo.tags, "File/Size"));
+
             for (size_t i = 0; i < frameCount; ++i)
             {
                 const OTIO_NS::RationalTime time(
@@ -304,7 +313,33 @@ namespace tl
                     a.image->getData(),
                     images[i]->getData(),
                     images[i]->getByteCount()));
+                FTK_CHECK(
+                    getByteSizeLabel(bytes[i].size()) ==
+                    tag(a.image->getTags(), "File/Frame Size"));
             }
+
+            // A file on its own, on disk, says the file's size.
+            {
+                const ftk::Path stillPath(
+                    ftk::fromFileSystem(_getTempDir() / "IOTestSeqSrca.png"));
+                auto still = SeqDecode::create(stillPath, {}, decode, options);
+                const std::string label = getByteSizeLabel(bytes[0].size());
+                FTK_CHECK(label == tag(still->getInfo().tags, "File/Size"));
+                FTK_CHECK("<none>" == tag(still->getInfo().tags, "File/Frame Size"));
+                const VideoData a = still->readVideo(OTIO_NS::RationalTime(0.0, 24.0));
+                FTK_CHECK(a.image);
+                if (a.image)
+                {
+                    FTK_CHECK(label == tag(a.image->getTags(), "File/Size"));
+                }
+            }
+            FTK_CHECK("0 bytes" == getByteSizeLabel(0));
+            FTK_CHECK("1 byte" == getByteSizeLabel(1));
+            FTK_CHECK("999 bytes" == getByteSizeLabel(999));
+            FTK_CHECK("1.0 kB" == getByteSizeLabel(1000));
+            FTK_CHECK("22.4 kB" == getByteSizeLabel(22412));
+            FTK_CHECK("24.4 MB" == getByteSizeLabel(24412345));
+            FTK_CHECK("1.25 GB" == getByteSizeLabel(1250000000));
 
             // No thread of its own, so the caller decides where reads run.
             std::atomic<bool> ok(true);
