@@ -1074,6 +1074,11 @@ namespace tl
             default: break;
             }
             auto& buffer = p.buffers[name];
+            if (!_checkSize(size, ftk::gpu::getMaxTextureSize()))
+            {
+                buffer.reset();
+                return nullptr;
+            }
             if (size.isValid() &&
                 (!buffer || buffer->getSize() != size || buffer->getType() != bufferType))
             {
