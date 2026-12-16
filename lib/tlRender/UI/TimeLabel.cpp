@@ -22,6 +22,7 @@ namespace tl
             std::string format;
             ftk::SizeRole marginRole = ftk::SizeRole::None;
             ftk::FontType font = ftk::FontType::Mono;
+            std::optional<ftk::Color4F> backgroundColor;
 
             struct SizeData
             {
@@ -128,6 +129,15 @@ namespace tl
             setDrawUpdate();
         }
         
+        void TimeLabel::setBackgroundColor(const std::optional<ftk::Color4F>& value)
+        {
+            FTK_P();
+            if (value == p.backgroundColor)
+                return;
+            p.backgroundColor = value;
+            setDrawUpdate();
+        }
+
         ftk::Size2I TimeLabel::getSizeHint() const
         {
             FTK_P();
@@ -200,6 +210,12 @@ namespace tl
             if (!p.text.empty() && p.draw->glyphs.empty())
             {
                 p.draw->glyphs = event.fontSystem->getGlyphs(p.text, p.size.fontInfo);
+            }
+            if (p.backgroundColor.has_value() && isEnabled())
+            {
+                event.render->drawRect(
+                    ftk::margin(g, p.size.margin),
+                    *p.backgroundColor);
             }
             event.render->drawText(
                 p.draw->glyphs,

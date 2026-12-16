@@ -56,6 +56,9 @@ namespace tl
             First = InsideRange
         };
         FTK_ENUM(TL_UI_API, InOutDisplay);
+
+        //! Get the color the in/out range is shown in.
+        TL_UI_API ftk::Color4F getInOutColor();
         
         //! Cache display options.
         enum class TL_UI_API_TYPE CacheDisplay

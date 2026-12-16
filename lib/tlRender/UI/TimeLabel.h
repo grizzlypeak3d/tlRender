@@ -55,6 +55,9 @@ namespace tl
             //! Set the font 
             TL_UI_API void setFont(ftk::FontType);
 
+            //! Set the color behind the text, unset for none.
+            TL_UI_API void setBackgroundColor(const std::optional<ftk::Color4F>&);
+
             TL_UI_API ftk::Size2I getSizeHint() const override;
             TL_UI_API void styleEvent(const ftk::StyleEvent&) override;
             TL_UI_API void sizeHintEvent(const ftk::SizeHintEvent&) override;

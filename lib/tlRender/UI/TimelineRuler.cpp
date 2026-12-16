@@ -552,7 +552,7 @@ namespace tl
                 !compareExact(*p.inOutRange, p.timeRange))
             {
                 const ftk::Box2I& g = getGeometry();
-                const ftk::Color4F color(.4F, .5F, .9F);
+                const ftk::Color4F color = getInOutColor();
                 const int h = p.size.border * 2;
                 switch (p.displayOptions.inOutDisplay)
                 {

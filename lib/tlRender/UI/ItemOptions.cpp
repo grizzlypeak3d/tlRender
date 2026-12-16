@@ -26,6 +26,11 @@ namespace tl
             "Inside Range",
             "Outside Range");
 
+        ftk::Color4F getInOutColor()
+        {
+            return ftk::Color4F(.4F, .5F, .9F);
+        }
+
         FTK_ENUM_IMPL(
             CacheDisplay,
             "Video And Audio",
