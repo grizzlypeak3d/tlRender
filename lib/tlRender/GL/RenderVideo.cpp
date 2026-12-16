@@ -336,7 +336,9 @@ namespace tl
                     colorBuffer,
                     getTransform());
             }
-            if (!videoFrame.empty() && !boxes.empty())
+            if (!videoFrame.empty() &&
+                !boxes.empty() &&
+                _checkSize(boxes[0].size(), ftk::gl::getMaxTextureSize()))
             {
                 const ftk::Size2I offscreenBufferSize(
                     boxes[0].w(),
@@ -429,6 +431,10 @@ namespace tl
         {
             FTK_P();
             const ftk::Size2I offscreenBufferSize(boxes[0].w(), boxes[0].h());
+            if (!_checkSize(offscreenBufferSize, ftk::gl::getMaxTextureSize()))
+            {
+                return false;
+            }
 
             // Each file into a buffer of its own, drawn through the whole
             // display pipeline so that what is combined is what would have
@@ -602,6 +608,10 @@ namespace tl
             const ftk::M44F& mvp)
         {
             FTK_P();
+            if (!_checkSize(box.size(), ftk::gl::getMaxTextureSize()))
+            {
+                return;
+            }
             
             GLint viewportPrev[4] = { 0, 0, 0, 0 };
             glGetIntegerv(GL_VIEWPORT, viewportPrev);
