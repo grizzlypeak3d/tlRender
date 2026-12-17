@@ -504,6 +504,10 @@ static void samples(void)
  * which is that one picture whatever is beside it. */
 static void sequences(tl_engine* engine)
 {
+    /* The sample is JPEG files, which a minimal build does not read. */
+    if (!hasWord(tl_engine_get_image_extensions(engine), "jpg"))
+        return;
+
     char file[1024];
     path(file, sizeof(file), TLRENDER_SAMPLE_DATA, "Seq/BART_2021-02-07.#.jpg");
     tl_timeline* timeline = tl_timeline_open(engine, file);
