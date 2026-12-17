@@ -500,6 +500,44 @@ static void samples(void)
     CHECK(tl_view_sample(NULL, 0.F, 0.F, 8.F, 4, NULL, NULL) == 0);
 }
 
+/* An image sequence, with a "#" for the frame number, and one of its frames,
+ * which is that one picture whatever is beside it. */
+static void sequences(tl_engine* engine)
+{
+    char file[1024];
+    path(file, sizeof(file), TLRENDER_SAMPLE_DATA, "Seq/BART_2021-02-07.#.jpg");
+    tl_timeline* timeline = tl_timeline_open(engine, file);
+    CHECK(timeline != NULL);
+    if (timeline)
+    {
+        CHECK_NEAR(tl_timeline_get_duration(timeline) * tl_timeline_get_rate(timeline), 90.0, 0.01);
+        tl_timeline_close(timeline);
+    }
+    tl_player* player = tl_player_create(engine, file);
+    CHECK(player != NULL);
+    if (player)
+    {
+        CHECK_NEAR(tl_player_get_duration(player) * tl_player_get_rate(player), 90.0, 0.01);
+        tl_player_destroy(player);
+    }
+
+    path(file, sizeof(file), TLRENDER_SAMPLE_DATA, "Seq/BART_2021-02-07.0002.jpg");
+    timeline = tl_timeline_open(engine, file);
+    CHECK(timeline != NULL);
+    if (timeline)
+    {
+        CHECK_NEAR(tl_timeline_get_duration(timeline) * tl_timeline_get_rate(timeline), 1.0, 0.01);
+        tl_timeline_close(timeline);
+    }
+
+    /* None there. */
+    path(file, sizeof(file), TLRENDER_SAMPLE_DATA, "Seq/Missing.#.jpg");
+    timeline = tl_timeline_open(engine, file);
+    CHECK(timeline == NULL);
+    if (timeline)
+        tl_timeline_close(timeline);
+}
+
 int main(void)
 {
     tl_engine* engine = tl_engine_create(NULL);
@@ -516,6 +554,7 @@ int main(void)
     samples();
     players(engine);
     timelines(engine);
+    sequences(engine);
     bundles(engine);
 
     tl_engine_destroy(engine);

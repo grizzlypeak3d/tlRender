@@ -68,7 +68,8 @@ TL_C_API const char* tl_engine_get_error(tl_engine*);
 
 //! The extensions of the still images this build reads, without the dot
 //! and separated by spaces: "dpx exr heic jpg ...". A sequence of them is
-//! opened by its first file.
+//! opened with a "#" for the frame number: "shot.#.exr". One of its files
+//! opens as that one picture.
 TL_C_API const char* tl_engine_get_image_extensions(tl_engine*);
 
 //! Open a file or timeline. NULL on failure, with the reason in the

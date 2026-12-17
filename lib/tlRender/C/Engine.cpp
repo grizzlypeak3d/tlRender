@@ -73,6 +73,7 @@
 #include <thread>
 #include <cstdlib>
 #include <cstring>
+#include <filesystem>
 #include <future>
 #include <map>
 #include <string>
@@ -129,8 +130,10 @@ struct tl_timeline
 namespace
 {
     //! The file to open for a path: an .otiod bundle is a folder, and its
-    //! timeline is the content.otio in it, the media beside that.
-    std::string openPath(const char* path)
+    //! timeline is the content.otio in it, the media beside that. A "#" for
+    //! the frame number is the image sequence, with the frames there are;
+    //! an image on its own, numbered or not, is that one picture.
+    ftk::Path openPath(const char* path)
     {
         std::string out(path);
         while (out.size() > 1 && ('/' == out.back() || '\\' == out.back()))
@@ -141,7 +144,12 @@ namespace
         {
             out += "/content.otio";
         }
-        return out;
+        const ftk::Path p(out);
+        return
+            p.hasSeqWildcard() &&
+            !std::filesystem::exists(ftk::toFileSystem(out)) ?
+            ftk::expandSeq(p) :
+            p;
     }
 
     //! A waveform to read: a range of the timeline in seconds from its
@@ -598,7 +606,7 @@ tl_player* tl_player_create(tl_engine* engine, const char* path)
     try
     {
         const tl::Options timelineOptions = getTimelineOptions(engine);
-        out->timeline = tl::Timeline::create(engine->context, ftk::Path(openPath(path)), timelineOptions);
+        out->timeline = tl::Timeline::create(engine->context, openPath(path), timelineOptions);
         tl::PlayerOptions options;
         // A second of cache before the clock runs: the picture moves
         // when it does, rather than standing while the playhead runs
@@ -649,7 +657,7 @@ int tl_player_set_compare(tl_player* player, const char* path)
         {
             compare = tl::Timeline::create(
                 player->engine->context,
-                ftk::Path(openPath(path)),
+                openPath(path),
                 getTimelineOptions(player->engine));
         }
         catch (const std::exception& e)
@@ -1718,7 +1726,7 @@ tl_timeline* tl_timeline_open(tl_engine* engine, const char* path)
     out->engine = engine;
     try
     {
-        out->timeline = tl::Timeline::create(engine->context, ftk::Path(openPath(path)));
+        out->timeline = tl::Timeline::create(engine->context, openPath(path));
         listClips(out->timeline, out->clips, out->videoTracks, nullptr);
     }
     catch (const std::exception&)
