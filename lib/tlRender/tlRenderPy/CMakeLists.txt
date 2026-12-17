@@ -37,7 +37,7 @@ configure_file(__init__.py ${TLRENDER_PYTHON_PACKAGE_DIR}/__init__.py COPYONLY)
 # package in a wheel -- where feather-tk's libraries are in the feather_tk
 # package beside it, found by TLRENDER_PYTHON_FTK_RPATH.
 file(RELATIVE_PATH TLRENDER_PYTHON_LIB_RPATH
-    /prefix/${TLRENDER_PYTHON_INSTALL_DIR} /prefix/lib)
+    /prefix/${TLRENDER_PYTHON_INSTALL_DIR} /prefix/${CMAKE_INSTALL_LIBDIR})
 set(RPATH_ORIGIN)
 if(APPLE)
     set(RPATH_ORIGIN "@loader_path")
@@ -50,6 +50,19 @@ if(RPATH_ORIGIN)
         list(APPEND RPATHS "${RPATH_ORIGIN}/${TLRENDER_PYTHON_FTK_RPATH}")
     endif()
     set_target_properties(_tlrender PROPERTIES INSTALL_RPATH "${RPATHS}")
+endif()
+
+install(TARGETS _tlrender
+    LIBRARY DESTINATION ${TLRENDER_PYTHON_INSTALL_DIR}
+    RUNTIME DESTINATION ${TLRENDER_PYTHON_INSTALL_DIR})
+install(
+    FILES __init__.py
+    DESTINATION ${TLRENDER_PYTHON_INSTALL_DIR})
+
+# A cross build has no stubs: writing them imports the module, which the
+# machine doing the building cannot run.
+if(CMAKE_CROSSCOMPILING)
+    return()
 endif()
 
 # Type stubs: the signatures of a compiled module in a form editors and
@@ -165,13 +178,8 @@ add_custom_command(
         ${TLRENDER_PYTHON_PACKAGE_DIR}/_tlrender/__init__.pyi
         ${TLRENDER_PYTHON_PACKAGE_DIR}/_tlrender/ui.pyi)
 
-install(TARGETS _tlrender
-    LIBRARY DESTINATION ${TLRENDER_PYTHON_INSTALL_DIR}
-    RUNTIME DESTINATION ${TLRENDER_PYTHON_INSTALL_DIR})
 install(
-    FILES
-        __init__.py
-        ${TLRENDER_PYTHON_PACKAGE_DIR}/py.typed
+    FILES ${TLRENDER_PYTHON_PACKAGE_DIR}/py.typed
     DESTINATION ${TLRENDER_PYTHON_INSTALL_DIR})
 install(
     DIRECTORY ${TLRENDER_PYTHON_PACKAGE_DIR}/_tlrender

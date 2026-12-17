@@ -25,8 +25,8 @@ set_target_properties(tlC PROPERTIES PUBLIC_HEADER "${HEADERS}")
 install(
     TARGETS tlC
     EXPORT tlCTargets
-    ARCHIVE DESTINATION lib COMPONENT dev
-    LIBRARY DESTINATION lib COMPONENT dev
+    ARCHIVE DESTINATION ${CMAKE_INSTALL_LIBDIR} COMPONENT dev
+    LIBRARY DESTINATION ${CMAKE_INSTALL_LIBDIR} COMPONENT dev
     RUNTIME DESTINATION bin COMPONENT dev
     PUBLIC_HEADER DESTINATION include/tlRender/C COMPONENT dev)
 install(
@@ -36,6 +36,6 @@ install(
 install(
     EXPORT tlCTargets
     FILE tlCTargets.cmake
-    DESTINATION "lib/cmake/tlRender"
+    DESTINATION "${CMAKE_INSTALL_LIBDIR}/cmake/tlRender"
     NAMESPACE tlRender::
     COMPONENT dev)

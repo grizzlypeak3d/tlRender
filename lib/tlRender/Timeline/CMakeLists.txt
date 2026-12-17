@@ -102,13 +102,13 @@ set_target_properties(tlTimeline PROPERTIES PUBLIC_HEADER "${HEADERS}")
 install(
     TARGETS tlTimeline
     EXPORT tlTimelineTargets
-    ARCHIVE DESTINATION lib COMPONENT dev
-    LIBRARY DESTINATION lib
+    ARCHIVE DESTINATION ${CMAKE_INSTALL_LIBDIR} COMPONENT dev
+    LIBRARY DESTINATION ${CMAKE_INSTALL_LIBDIR}
     RUNTIME DESTINATION bin
     PUBLIC_HEADER DESTINATION include/tlRender/Timeline COMPONENT dev)
 install(
     EXPORT tlTimelineTargets
     FILE tlTimelineTargets.cmake
-    DESTINATION "lib/cmake/tlRender"
+    DESTINATION "${CMAKE_INSTALL_LIBDIR}/cmake/tlRender"
     NAMESPACE tlRender::
     COMPONENT dev)

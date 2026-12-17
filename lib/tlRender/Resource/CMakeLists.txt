@@ -35,13 +35,13 @@ set_target_properties(tlResource PROPERTIES PUBLIC_HEADER "${HEADERS}")
 install(
     TARGETS tlResource
     EXPORT tlResourceTargets
-    ARCHIVE DESTINATION lib COMPONENT dev
-    LIBRARY DESTINATION lib
+    ARCHIVE DESTINATION ${CMAKE_INSTALL_LIBDIR} COMPONENT dev
+    LIBRARY DESTINATION ${CMAKE_INSTALL_LIBDIR}
     RUNTIME DESTINATION bin
     PUBLIC_HEADER DESTINATION include/tlRender/Resource COMPONENT dev)
 install(
     EXPORT tlResourceTargets
     FILE tlResourceTargets.cmake
-    DESTINATION "lib/cmake/tlRender"
+    DESTINATION "${CMAKE_INSTALL_LIBDIR}/cmake/tlRender"
     NAMESPACE tlRender::
     COMPONENT dev)
