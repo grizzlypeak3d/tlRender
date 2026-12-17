@@ -133,15 +133,26 @@ if(APPLE)
     set(CMAKE_FIND_FRAMEWORK LAST)
 endif()
 
+# Where the libraries go, relative to the install prefix: a packager names
+# another directory with CMAKE_INSTALL_LIBDIR. Not the default of CMake's
+# GNUInstallDirs, which is lib64 on some Linux distributions: the super build
+# and the wheels use lib everywhere.
+if(NOT CMAKE_INSTALL_LIBDIR)
+    set(CMAKE_INSTALL_LIBDIR lib)
+elseif(IS_ABSOLUTE "${CMAKE_INSTALL_LIBDIR}")
+    file(RELATIVE_PATH CMAKE_INSTALL_LIBDIR
+        "${CMAKE_INSTALL_PREFIX}" "${CMAKE_INSTALL_LIBDIR}")
+endif()
+
 if(WIN32)
 elseif(APPLE)
     # @loader_path rather than @executable_path, so that the libraries have
     # an rpath of their own as well as the executables: the loading chain's
     # rpaths usually cover a library, but not one loaded by itself, and the
     # wheel repair tool checks each library that way.
-    set(CMAKE_INSTALL_RPATH "@loader_path/../lib")
+    set(CMAKE_INSTALL_RPATH "@loader_path/../${CMAKE_INSTALL_LIBDIR}")
 else()
-    set(CMAKE_INSTALL_RPATH "$ORIGIN/../lib")
+    set(CMAKE_INSTALL_RPATH "$ORIGIN/../${CMAKE_INSTALL_LIBDIR}")
 endif()
 if(NOT WIN32)
     # The freshly built libraries have to come before the installed
@@ -423,8 +434,11 @@ if(TLRENDER_FTK_PACKAGE)
     endif()
     # The resource tool is the package's imported target; the name
     # ftk_icon_resources() falls back on is the one inside feather-tk's
-    # own tree.
-    set(ftk_RESOURCE_COMMAND ftk::ftk-resource)
+    # own tree. A cross build cannot run it, and names a native one with
+    # ftk_RESOURCE, which the function uses.
+    if(NOT ftk_RESOURCE)
+        set(ftk_RESOURCE_COMMAND ftk::ftk-resource)
+    endif()
     if(TLRENDER_PYTHON)
         # feather-tk builds this library when it is added below; an
         # installed one leaves it to us. Built the same way, since the
@@ -482,11 +496,11 @@ set(INCLUDE_INSTALL_DIR include/tlRender)
 configure_package_config_file(
     tlRenderConfig.cmake.in
     ${CMAKE_CURRENT_BINARY_DIR}/tlRenderConfig.cmake
-    INSTALL_DESTINATION lib/cmake/tlRender
+    INSTALL_DESTINATION ${CMAKE_INSTALL_LIBDIR}/cmake/tlRender
     PATH_VARS INCLUDE_INSTALL_DIR)
 install(
     FILES ${CMAKE_CURRENT_BINARY_DIR}/tlRenderConfig.cmake
-    DESTINATION lib/cmake/tlRender
+    DESTINATION ${CMAKE_INSTALL_LIBDIR}/cmake/tlRender
     COMPONENT dev)
 
 # Last, once everything is installed: the wheel's CMake packages are made
