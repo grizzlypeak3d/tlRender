@@ -41,6 +41,13 @@ namespace tl
         //! Set the LUT options.
         TL_TIMELINE_API virtual void setLUTOptions(const LUTOptions&) = 0;
 
+        //! Set the look: files applied in order to each layer as it comes
+        //! in, after a LUT whose order is LUTOrder::PreConfig and before
+        //! the layer's input conversion. A file that cannot be read, or whose
+        //! color space is not in the configuration, is left out, and so are
+        //! those past what the GPU has textures for.
+        TL_TIMELINE_API virtual void setLook(const std::vector<LookItem>&) = 0;
+
         //! Draw the background.
         TL_TIMELINE_API virtual void drawBackground(
             const std::vector<ftk::Box2I>&,

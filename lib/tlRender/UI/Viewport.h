@@ -91,6 +91,20 @@ namespace tl
 
             ///@}
 
+            //! \name Look
+            //! Files applied in order to the picture as it comes in; see
+            //! IRender::setLook().
+            ///@{
+
+            //! Get the look.
+            TL_UI_API const std::vector<LookItem>& getLook() const;
+            //! Observe the look.
+            TL_UI_API std::shared_ptr<ftk::IObservableList<LookItem> > observeLook() const;
+            //! Set the look.
+            TL_UI_API void setLook(const std::vector<LookItem>&);
+
+            ///@}
+
             //! \name Image Options
             ///@{
 

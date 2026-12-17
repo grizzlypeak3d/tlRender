@@ -42,31 +42,73 @@ namespace tl
                 FTK_CHECK(prev == getBuiltInOCIOConfig());
             }
             {
-                // The order every renderer and the thumbnails go by.
-                FTK_CHECK(getColorStages(LUTOrder::PostConfig) == std::vector<ColorStage>({
-                    ColorStage::ToLinear,
-                    ColorStage::Corrections,
-                    ColorStage::Display,
-                    ColorStage::LUT }));
-                FTK_CHECK(getColorStages(LUTOrder::PreConfig) == std::vector<ColorStage>({
-                    ColorStage::LUT,
-                    ColorStage::ToLinear,
-                    ColorStage::Corrections,
-                    ColorStage::Display }));
+                // What a layer goes through as it comes in: the LUT that is
+                // before the configuration, and then the look, those that
+                // are on.
+                LUTOptions lut;
+                lut.enabled = true;
+                lut.fileName = "lut.cube";
+                lut.direction = LUTDirection::Inverse;
+                lut.order = LUTOrder::PreConfig;
+                LookItem a;
+                a.fileName = "a.cube";
+                LookItem b;
+                b.fileName = "b.cc";
+                LookItem off = b;
+                off.enabled = false;
+                const std::vector<LookItem> look = { a, off, LookItem(), b };
+                LookItem first;
+                first.fileName = "lut.cube";
+                first.direction = LUTDirection::Inverse;
+                FTK_CHECK(getLayerFiles(lut, look) == std::vector<LookItem>({ first, a, b }));
+                FTK_CHECK(!isDisplayLUT(lut));
+                lut.order = LUTOrder::PostConfig;
+                FTK_CHECK(getLayerFiles(lut, look) == std::vector<LookItem>({ a, b }));
+                FTK_CHECK(isDisplayLUT(lut));
+                lut.enabled = false;
+                FTK_CHECK(!isDisplayLUT(lut));
+                lut.order = LUTOrder::PreConfig;
+                FTK_CHECK(getLayerFiles(lut, {}).empty());
 
-                ColorStageCalls calls = getColorStageCalls(
-                    LUTOrder::PostConfig, "lut();", "toLinear();", "display();", "  ");
-                FTK_CHECK("toLinear();" == calls.before);
-                FTK_CHECK("display();\n  lut();" == calls.after);
-                calls = getColorStageCalls(
-                    LUTOrder::PreConfig, "lut();", "toLinear();", "display();", "  ");
-                FTK_CHECK("lut();\n  toLinear();" == calls.before);
-                FTK_CHECK("display();" == calls.after);
-                // A stage that is not there is left out.
-                calls = getColorStageCalls(LUTOrder::PreConfig, "", "", "display();");
-                FTK_CHECK(calls.before.empty());
-                FTK_CHECK("display();" == calls.after);
+                nlohmann::json json;
+                to_json(json, first);
+                LookItem read;
+                from_json(json, read);
+                FTK_CHECK(first == read);
             }
+#if defined(TLRENDER_OCIO)
+            {
+                // Nothing to do is no processor, and a file that cannot be
+                // read is left out and said.
+                int errors = 0;
+                const auto error = [&errors](const std::string&) { ++errors; };
+                FTK_CHECK(!getOCIOLayerProcessor(OCIOOptions(), {}, error));
+                LookItem missing;
+                missing.fileName = "missing.cube";
+                FTK_CHECK(!getOCIOLayerProcessor(OCIOOptions(), { missing }, error));
+                FTK_CHECK(1 == errors);
+
+                // So is one whose color space is not in the configuration,
+                // rather than the input's conversion failing with it.
+                auto config = OCIO_NAMESPACE::Config::CreateFromFile("ocio://default");
+                OCIOOptions options;
+                options.enabled = true;
+                options.input = "ACEScct";
+                options.display = config->getDefaultDisplay();
+                options.view = config->getDefaultView(options.display.c_str());
+                LookItem item;
+                item.fileName = std::string(TLRENDER_SAMPLE_DATA) + "/LUT_SRGB_256.lut";
+                item.colorSpace = "ACEScg";
+                const auto with = getOCIOLayerProcessor(options, { item }, error);
+                const auto without = getOCIOLayerProcessor(options, {}, error);
+                FTK_CHECK(1 == errors);
+                item.colorSpace = "Not a color space";
+                const auto left = getOCIOLayerProcessor(options, { item }, error);
+                FTK_CHECK(2 == errors);
+                FTK_CHECK(std::string(left->getCacheID()) == without->getCacheID());
+                FTK_CHECK(std::string(with->getCacheID()) != without->getCacheID());
+            }
+#endif // TLRENDER_OCIO
 #if defined(TLRENDER_OCIO)
             {
                 // Built once for each set of options and input; a failure is

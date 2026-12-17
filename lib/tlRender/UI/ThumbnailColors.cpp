@@ -18,6 +18,7 @@ namespace tl
         {
             OCIOOptions ocio;
             LUTOptions lut;
+            std::vector<LookItem> look;
             std::function<std::string(const std::string&, const ftk::ImageTags&)> ocioInputResolver;
 #if defined(TLRENDER_OCIO)
             //! One per input color space; one that cannot be had is kept
@@ -52,6 +53,15 @@ namespace tl
             _clear();
         }
 
+        void ThumbnailColors::setLook(const std::vector<LookItem>& value)
+        {
+            FTK_P();
+            if (value == p.look)
+                return;
+            p.look = value;
+            _clear();
+        }
+
         void ThumbnailColors::setOCIOInputResolver(
             const std::function<std::string(
                 const std::string& path,
@@ -67,9 +77,9 @@ namespace tl
         {
 #if defined(TLRENDER_OCIO)
             FTK_P();
-            const bool lutOn = p.lut.enabled && !p.lut.fileName.empty();
+            const bool filesOn = isDisplayLUT(p.lut) || !getLayerFiles(p.lut, p.look).empty();
             if (!image ||
-                (!p.ocio.enabled && !lutOn) ||
+                (!p.ocio.enabled && !filesOn) ||
                 image->getInfo().type != ftk::ImageType::RGBA_U8)
                 return image;
             const auto i = p.thumbnails.find(image);
@@ -104,7 +114,7 @@ namespace tl
             // picture is for a window.
             std::shared_ptr<ftk::Image> out = image;
             const bool ocioOn = p.ocio.enabled && !input.empty();
-            if (ocioOn || lutOn)
+            if (ocioOn || filesOn)
             {
                 std::shared_ptr<CPUColorTable> color;
                 const auto j = p.colors.find(input);
@@ -123,7 +133,8 @@ namespace tl
                             options,
                             p.lut,
                             DisplayOptions(),
-                            true));
+                            true,
+                            p.look));
                     }
                     catch (const std::exception&)
                     {}

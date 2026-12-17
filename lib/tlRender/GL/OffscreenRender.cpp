@@ -35,6 +35,7 @@ namespace tl
             std::list<std::shared_ptr<ftk::gl::OffscreenBuffer> > buffers;
             OCIOOptions ocioOptions;
             LUTOptions lutOptions;
+            std::vector<LookItem> look;
             // Enough for a pair of 4K frames in floating point.
             size_t cacheByteCount = ftk::megabyte * 512;
             // The images of the last render. Frames are kept as textures
@@ -116,6 +117,11 @@ namespace tl
         void OffscreenRender::setLUTOptions(const LUTOptions& value)
         {
             _p->lutOptions = value;
+        }
+
+        void OffscreenRender::setLook(const std::vector<LookItem>& value)
+        {
+            _p->look = value;
         }
 
         size_t OffscreenRender::getCacheByteCount() const
@@ -258,6 +264,7 @@ namespace tl
                     p.render->setVideoCache(videoCache);
                     p.render->setOCIOOptions(p.ocioOptions);
                     p.render->setLUTOptions(p.lutOptions);
+                    p.render->setLook(p.look);
                     p.render->setTransform(pm * vm);
                     p.render->drawVideo(
                         videoFrames,

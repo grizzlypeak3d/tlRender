@@ -2,6 +2,7 @@ set(HEADERS
     AudioSystemTest.h
     BackgroundOptionsTest.h
     CPUColorTest.h
+    ColorCases.h
     ColorOptionsTest.h
     CompareOptionsTest.h
     DisplayOptionsTest.h

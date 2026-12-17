@@ -363,23 +363,35 @@ namespace tl
             // its own input color space ahead of the blend, and the display
             // transform picks up from the scene linear role; see
             // tl::gl::Render.
-            bool perLayer = false;
+            bool sceneLinear = false;
             std::vector<std::pair<std::string, std::string> > layerInputs;
 #if defined(TLRENDER_OCIO)
             layerInputs = p.ocio.getLayerInputs(videoFrame, displayOptions.ocioInput);
             const std::string probe = getFirstLayerInput(layerInputs);
-            if (!probe.empty())
+            const auto ocioData = !probe.empty() ? _ocioData(probe) : nullptr;
+            if (ocioData)
             {
-                const auto data = _ocioData(probe);
-                perLayer = data && data->toLinear.shaderDesc;
+                sceneLinear = ocioData->sceneLinear;
+            }
+            else
+            {
+                layerInputs.clear();
             }
 #endif // TLRENDER_OCIO
+            layerInputs.resize(videoFrame.layers.size());
 
-            // Draw a layer image, through an input color space to scene
-            // linear when one is given: the image is drawn into a buffer of
-            // its own, and that is drawn through the transform into what
-            // was being drawn into, blended as the image would have been.
-            const auto drawLayerImage = [this, &offscreenBufferSize, &transform, colorBuffer](
+            // The same pass applies what is to the picture as it came, with
+            // color management or without: the negative, and the files of
+            // the LUT and the look.
+            const bool negative = displayOptions.negative;
+            const bool layerPass = sceneLinear || negative || !p.layerFiles.empty();
+
+            // Draw a layer image, through its files and its input's conversion
+            // to linear where there is either: the image is drawn into a
+            // buffer of its own, and that is drawn through the layer shader
+            // into what was being drawn into, blended as the image would
+            // have been.
+            const auto drawLayerImage = [this, &offscreenBufferSize, &transform, colorBuffer, layerPass, negative](
                 const std::shared_ptr<ftk::Image>& image,
                 const ftk::Box2I& box,
                 const ftk::Color4F& color,
@@ -390,12 +402,10 @@ namespace tl
                 FTK_P();
                 std::string shader;
                 std::shared_ptr<ftk::gpu::OffscreenBuffer> layer;
-#if defined(TLRENDER_OCIO)
-                if (!input.empty())
+                if (layerPass)
                 {
-                    shader = _toLinearShader(input);
+                    shader = _layerShader(input);
                 }
-#endif // TLRENDER_OCIO
                 if (!shader.empty())
                 {
                     layer = _buffer("layer", offscreenBufferSize, colorBuffer);
@@ -428,7 +438,8 @@ namespace tl
                     const auto& stageTextures = p.displayShaders[shader];
                     textures.insert(textures.end(), stageTextures.begin(), stageTextures.end());
                 }
-                ColorUniforms uniforms;
+                LayerUniforms uniforms;
+                uniforms.negative = getLayerNegative(negative, imageOptions.alphaBlend);
                 p.baseRender->drawShader(
                     shader,
                     copyBlend,
@@ -452,14 +463,8 @@ namespace tl
                 for (size_t layerIndex = 0; layerIndex < videoFrame.layers.size(); ++layerIndex)
                 {
                     const auto& layer = videoFrame.layers[layerIndex];
-                    const std::string layerInput =
-                        perLayer && layerIndex < layerInputs.size() ?
-                        layerInputs[layerIndex].first :
-                        std::string();
-                    const std::string layerInputB =
-                        perLayer && layerIndex < layerInputs.size() ?
-                        layerInputs[layerIndex].second :
-                        std::string();
+                    const std::string layerInput = layerInputs[layerIndex].first;
+                    const std::string layerInputB = layerInputs[layerIndex].second;
                     const auto options = [&imageOptions](const ftk::ImageOptions& layerOptions)
                     {
                         ftk::ImageOptions out = imageOptions.get() ? *imageOptions : layerOptions;
@@ -598,7 +603,7 @@ namespace tl
             // When the layers were put together in linear the display picks
             // up from the scene linear role.
             const std::string shader = _displayShader(
-                perLayer ? std::string("scene_linear") : displayOptions.ocioInput);
+                sceneLinear ? std::string("scene_linear") : displayOptions.ocioInput);
             DisplayUniforms uniforms;
             const bool magnify = ftk::ImageFilter::HighQuality == filters.magnify;
             uniforms.magnifyAxes[0] = magnify && onScreen.w > displaySize.w ? 1.F : 0.F;
@@ -609,7 +614,6 @@ namespace tl
             // tl::getDisplayColorValues().
             const DisplayColorValues values = getDisplayColorValues(displayOptions);
             uniforms.channels = values.channels;
-            uniforms.negative = values.negative;
             uniforms.mirrorX = displayOptions.mirror.x;
             uniforms.mirrorY = displayOptions.mirror.y;
             uniforms.colorEnabled = values.colorEnabled;

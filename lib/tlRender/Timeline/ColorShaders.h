@@ -8,6 +8,7 @@
 #include <tlRender/Timeline/RenderPrivate.h>
 
 #include <string>
+#include <vector>
 
 namespace tl
 {
@@ -82,6 +83,20 @@ namespace tl
     //! Get the display options as the display shader takes them.
     TL_TIMELINE_API DisplayColorValues getDisplayColorValues(const DisplayOptions&);
 
+    //! Get the body of the shader a layer is drawn through as it comes in:
+    //! the negative, and the call given, the layer's files and input
+    //! conversion as a statement or empty. The layer's pixel is in
+    //! outColor, and is left there. The uniform is int negative, from
+    //! getLayerNegative().
+    TL_TIMELINE_API std::string getLayerShaderBody(
+        const std::string& uniforms,
+        const std::string& call);
+
+    //! Get a layer's negative uniform: zero for none, one for what is taken
+    //! from white, and two for what is taken from the alpha, which is white
+    //! where the color is multiplied by it. What is transparent stays so.
+    TL_TIMELINE_API int getLayerNegative(bool, ftk::AlphaBlend);
+
     //! What the display shader's body reads, in its language.
     struct TL_TIMELINE_API_TYPE DisplayShaderInputs
     {
@@ -102,12 +117,14 @@ namespace tl
     };
 
     //! Get the display shader's body: the picture sampled, mirrored and
-    //! enlarged, and drawn through the color stages and the corrections to
-    //! the channels display, left in outColor, which the caller declares.
+    //! enlarged, and drawn through the corrections, the calls given -- the
+    //! display transform and the LUT, each a statement or empty -- and the
+    //! channels display, left in outColor, which the caller declares. The
+    //! negative is in getLayerShaderBody().
     //! The uniforms are those of DisplayShaderInputs and:
     //!
     //! - vec2 magnifyAxes, vec2 sourceSize
-    //! - int channels, negative, mirrorX, mirrorY
+    //! - int channels, mirrorX, mirrorY
     //! - int colorEnabled; vec3 colorAdd (or a vec4 of which the rgb);
     //!   mat4 colorMatrix
     //! - int levelsEnabled; float levelsInLow, levelsInHigh, levelsGamma,
@@ -116,7 +133,7 @@ namespace tl
     //! - int displayP3, when there is one
     TL_TIMELINE_API std::string getDisplayShaderBody(
         const DisplayShaderInputs&,
-        const ColorStageCalls&);
+        const std::vector<std::string>& calls);
 
     ///@}
 }

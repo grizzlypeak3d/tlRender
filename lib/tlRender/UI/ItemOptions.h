@@ -144,6 +144,8 @@ namespace tl
             OCIOOptions ocio;
             //! The LUT options thumbnails are colored with.
             LUTOptions lut;
+            //! The look thumbnails are colored with; see IRender::setLook().
+            std::vector<LookItem> look;
 
             bool operator == (const DisplayOptions&) const = default;
         };

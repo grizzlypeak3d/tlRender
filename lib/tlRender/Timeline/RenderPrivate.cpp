@@ -3,6 +3,9 @@
 
 #include <tlRender/Timeline/RenderPrivate.h>
 
+#include <ftk/Core/Format.h>
+
+#include <algorithm>
 #include <cmath>
 #include <cstdlib>
 #include <filesystem>
@@ -28,52 +31,38 @@ namespace tl
         return out;
     }
 
-    std::vector<ColorStage> getColorStages(LUTOrder lutOrder)
+    std::vector<LookItem> getLayerFiles(
+        const LUTOptions& lut,
+        const std::vector<LookItem>& look)
     {
-        std::vector<ColorStage> out;
-        if (LUTOrder::PreConfig == lutOrder)
+        std::vector<LookItem> out;
+        if (LUTOrder::PreConfig == lut.order)
         {
-            out.push_back(ColorStage::LUT);
+            LookItem item;
+            item.enabled = lut.enabled;
+            item.fileName = lut.fileName;
+            item.direction = lut.direction;
+            out.push_back(item);
         }
-        out.push_back(ColorStage::ToLinear);
-        out.push_back(ColorStage::Corrections);
-        out.push_back(ColorStage::Display);
-        if (LUTOrder::PostConfig == lutOrder)
-        {
-            out.push_back(ColorStage::LUT);
-        }
+        out.insert(out.end(), look.begin(), look.end());
+        out.erase(
+            std::remove_if(
+                out.begin(),
+                out.end(),
+                [](const LookItem& value)
+                {
+                    return !value.enabled || value.fileName.empty();
+                }),
+            out.end());
         return out;
     }
 
-    ColorStageCalls getColorStageCalls(
-        LUTOrder lutOrder,
-        const std::string& lut,
-        const std::string& toLinear,
-        const std::string& display,
-        const std::string& indent)
+    bool isDisplayLUT(const LUTOptions& value)
     {
-        ColorStageCalls out;
-        std::string* calls = &out.before;
-        for (const auto stage : getColorStages(lutOrder))
-        {
-            const std::string* call = nullptr;
-            switch (stage)
-            {
-            case ColorStage::LUT: call = &lut; break;
-            case ColorStage::ToLinear: call = &toLinear; break;
-            case ColorStage::Display: call = &display; break;
-            case ColorStage::Corrections: calls = &out.after; break;
-            }
-            if (call && !call->empty())
-            {
-                if (!calls->empty())
-                {
-                    *calls += '\n' + indent;
-                }
-                *calls += *call;
-            }
-        }
-        return out;
+        return
+            value.enabled &&
+            !value.fileName.empty() &&
+            LUTOrder::PostConfig == value.order;
     }
 
 #if defined(TLRENDER_OCIO)
@@ -183,6 +172,15 @@ namespace tl
             options.look;
     }
 
+    bool isOCIOActive(const OCIOOptions& options)
+    {
+        return
+            options.enabled &&
+            !options.input.empty() &&
+            !options.display.empty() &&
+            !options.view.empty();
+    }
+
     OCIOProcessors getOCIOProcessors(const OCIOOptions& options)
     {
         OCIOProcessors out;
@@ -195,13 +193,15 @@ namespace tl
         std::string displaySrc = options.input;
         if (out.config->hasRole(OCIO::ROLE_SCENE_LINEAR))
         {
-            out.toLinear = out.config->getProcessor(
+            // The layers' part, asked for so that an input that is not in
+            // the configuration is found out here.
+            if (!out.config->getProcessor(
                 options.input.c_str(),
-                OCIO::ROLE_SCENE_LINEAR);
-            if (!out.toLinear)
+                OCIO::ROLE_SCENE_LINEAR))
             {
                 throw std::runtime_error("Cannot get OCIO processor");
             }
+            out.sceneLinear = true;
             displaySrc = OCIO::ROLE_SCENE_LINEAR;
         }
 
@@ -233,6 +233,116 @@ namespace tl
         return out;
     }
 
+    namespace
+    {
+        OCIO::FileTransformRcPtr getFileTransform(
+            const std::string& fileName,
+            LUTDirection direction)
+        {
+            auto out = OCIO::FileTransform::Create();
+            if (!out)
+            {
+                throw std::runtime_error("Cannot create OCIO transform");
+            }
+            out->setSrc(fileName.c_str());
+            out->setDirection(
+                LUTDirection::Inverse == direction ?
+                    OCIO::TRANSFORM_DIR_INVERSE :
+                    OCIO::TRANSFORM_DIR_FORWARD);
+            // Tetrahedral for a three dimensional LUT. The default is the
+            // GPU's own filtering, which keeps eight bits of the weights:
+            // through a few LUTs, and a log curve after them, nearly a
+            // hundredth off what the CPU makes of the same files.
+            out->setInterpolation(OCIO::INTERP_BEST);
+            return out;
+        }
+    }
+
+    OCIO::ConstProcessorRcPtr getOCIOLayerProcessor(
+        const OCIOOptions& options,
+        const std::vector<LookItem>& files,
+        const std::function<void(const std::string&)>& error)
+    {
+        const bool active = isOCIOActive(options);
+        OCIO::ConstConfigRcPtr config = active ?
+            getOCIOConfig(options) :
+            OCIO::Config::CreateRaw();
+        if (!config)
+        {
+            throw std::runtime_error("Cannot get OCIO configuration");
+        }
+
+        auto group = OCIO::GroupTransform::Create();
+        std::string current = options.input;
+        const auto convert = [&](const std::string& value)
+        {
+            if (active && value != current)
+            {
+                auto transform = OCIO::ColorSpaceTransform::Create();
+                transform->setSrc(current.c_str());
+                transform->setDst(value.c_str());
+                group->appendTransform(transform);
+                current = value;
+            }
+        };
+        for (const auto& file : files)
+        {
+            const auto transform = getFileTransform(file.fileName, file.direction);
+            try
+            {
+                if (active &&
+                    !file.colorSpace.empty() &&
+                    !config->getColorSpace(file.colorSpace.c_str()))
+                {
+                    throw std::runtime_error(
+                        ftk::Format("The configuration has no color space \"{0}\"").
+                        arg(file.colorSpace));
+                }
+                config->getProcessor(transform);
+            }
+            catch (const std::exception& e)
+            {
+                if (error)
+                {
+                    error(ftk::Format("Cannot use \"{0}\": {1}").
+                        arg(file.fileName).
+                        arg(e.what()));
+                }
+                continue;
+            }
+            convert(!file.colorSpace.empty() ? file.colorSpace : options.input);
+            group->appendTransform(transform);
+        }
+        convert(
+            active && config->hasRole(OCIO::ROLE_SCENE_LINEAR) ?
+                std::string(OCIO::ROLE_SCENE_LINEAR) :
+                options.input);
+
+        OCIO::ConstProcessorRcPtr out;
+        if (group->getNumTransforms() > 0)
+        {
+            out = config->getProcessor(group);
+            if (!out)
+            {
+                throw std::runtime_error("Cannot get OCIO processor");
+            }
+        }
+        return out;
+    }
+
+    std::string getLayerFilesKey(const std::vector<LookItem>& value)
+    {
+        std::string out;
+        for (const auto& item : value)
+        {
+            out +=
+                item.fileName + '\n' +
+                std::to_string(static_cast<int>(item.direction)) + '\n' +
+                item.colorSpace + '\n';
+        }
+        return out;
+    }
+
     OCIOLUTProcessor getOCIOLUTProcessor(const LUTOptions& options)
     {
         OCIOLUTProcessor out;
@@ -241,16 +351,7 @@ namespace tl
         {
             throw std::runtime_error("Cannot create OCIO configuration");
         }
-        out.transform = OCIO::FileTransform::Create();
-        if (!out.transform)
-        {
-            throw std::runtime_error("Cannot create OCIO transform");
-        }
-        out.transform->setSrc(options.fileName.c_str());
-        out.transform->setDirection(
-            LUTDirection::Inverse == options.direction ?
-                OCIO::TRANSFORM_DIR_INVERSE :
-                OCIO::TRANSFORM_DIR_FORWARD);
+        out.transform = getFileTransform(options.fileName, options.direction);
         out.transform->validate();
         out.processor = out.config->getProcessor(out.transform);
         if (!out.processor)

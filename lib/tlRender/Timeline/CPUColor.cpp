@@ -77,7 +77,8 @@ namespace tl
         const OCIOOptions& ocio,
         const LUTOptions& lut,
         const DisplayOptions& display,
-        bool window) :
+        bool window,
+        const std::vector<LookItem>& look) :
         _p(new Private)
     {
         FTK_P();
@@ -86,35 +87,23 @@ namespace tl
 
         // As the renderers have it: a picture with no input is not put
         // through the configuration.
-        OCIOProcessors processors;
-        if (ocio.enabled &&
-            !ocio.input.empty() &&
-            !ocio.display.empty() &&
-            !ocio.view.empty())
+        const bool active = isOCIOActive(ocio);
+        const auto files = getLayerFiles(lut, look);
+        if (active || !files.empty())
         {
-            processors = getOCIOProcessors(ocio);
+            if (const auto processor = getOCIOLayerProcessor(ocio, files))
+            {
+                p.before.push_back(processor->getDefaultCPUProcessor());
+            }
+        }
+        if (active)
+        {
+            p.after.push_back(getOCIOProcessors(ocio).display->getDefaultCPUProcessor());
             p.displayP3 = "smpte432" == getDisplayColorTags(ocio, false)["Color Primaries"];
         }
-        OCIO::ConstProcessorRcPtr lutProcessor;
-        if (lut.enabled && !lut.fileName.empty())
+        if (isDisplayLUT(lut))
         {
-            lutProcessor = getOCIOLUTProcessor(lut).processor;
-        }
-        auto* stages = &p.before;
-        for (const auto stage : getColorStages(lut.order))
-        {
-            OCIO::ConstProcessorRcPtr processor;
-            switch (stage)
-            {
-            case ColorStage::LUT: processor = lutProcessor; break;
-            case ColorStage::ToLinear: processor = processors.toLinear; break;
-            case ColorStage::Display: processor = processors.display; break;
-            case ColorStage::Corrections: stages = &p.after; break;
-            }
-            if (processor)
-            {
-                stages->push_back(processor->getDefaultCPUProcessor());
-            }
+            p.after.push_back(getOCIOLUTProcessor(lut).processor->getDefaultCPUProcessor());
         }
     }
 
@@ -143,7 +132,7 @@ namespace tl
             }
         };
 
-        // In the order of getDisplayShaderBody().
+        // In the order of getLayerShaderBody() and getDisplayShaderBody().
         if (v.negative)
         {
             for (size_t i = 0; i < count; ++i)

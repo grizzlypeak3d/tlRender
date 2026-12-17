@@ -16,7 +16,7 @@ namespace tl
 
 #if defined(TLRENDER_OCIO)
     //! The color a picture is drawn through, applied on the CPU to pixels in
-    //! memory: the color stages in getColorStages()'s order, through
+    //! memory: the color in the renderers' order, through
     //! OpenColorIO's CPU processors, and the corrections and the rest of the
     //! display shader's body with the same arithmetic as ColorShaders. What
     //! is not color -- sampling, mirroring, enlarging -- is not here.
@@ -29,12 +29,14 @@ namespace tl
         //! Make the color for a set of options. The OCIO options' input is
         //! the one used: resolve a layer's first. A Display P3 display is
         //! taken into extended sRGB, as a window holds it, when for a window.
+        //! A file of the look that cannot be read is left out.
         //! Throws when a processor cannot be had.
         TL_TIMELINE_API CPUColor(
             const OCIOOptions&,
             const LUTOptions&,
             const DisplayOptions& = DisplayOptions(),
-            bool window = false);
+            bool window = false,
+            const std::vector<LookItem>& look = {});
 
         TL_TIMELINE_API ~CPUColor();
 

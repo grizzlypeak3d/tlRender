@@ -59,6 +59,9 @@ namespace tl
             //! Set the LUT options.
             TL_GL_API void setLUTOptions(const LUTOptions&);
 
+            //! Set the look; see IRender::setLook().
+            TL_GL_API void setLook(const std::vector<LookItem>&);
+
             //! \name Texture Cache
             //! Frames rendered again are kept as textures, so that rendering
             //! the same frames once more -- with other comparison options,

@@ -300,6 +300,7 @@ namespace tl
             _data = itemData;
             p.colors.setOCIOOptions(displayOptions.ocio);
             p.colors.setLUTOptions(displayOptions.lut);
+            p.colors.setLook(displayOptions.look);
 
             p.timeUnitsObserver = ftk::Observer<bool>::create(
                 itemData->timeUnitsModel->observeTimeUnitsChanged(),
@@ -501,6 +502,7 @@ namespace tl
             _displayOptions = value;
             p.colors.setOCIOOptions(value.ocio);
             p.colors.setLUTOptions(value.lut);
+            p.colors.setLook(value.look);
             if (mediaChanged)
             {
                 _cancelRequests();

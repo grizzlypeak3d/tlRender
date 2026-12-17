@@ -21,6 +21,7 @@ namespace tl
     {
 #if defined(TLRENDER_OCIO)
         struct OCIOData;
+        struct OCIOStage;
 #endif // TLRENDER_OCIO
 
         //! Timeline GPU renderer.
@@ -84,6 +85,7 @@ namespace tl
                     const std::string& path,
                     const ftk::ImageTags&)>&) override;
             TL_GPU_API void setLUTOptions(const LUTOptions&) override;
+            TL_GPU_API void setLook(const std::vector<LookItem>&) override;
 
             TL_GPU_API void drawBackground(
                 const std::vector<ftk::Box2I>&,
@@ -189,12 +191,14 @@ namespace tl
             };
 
             std::string _displayShader(const std::string& ocioInput = std::string());
-            std::string _toLinearShader(const std::string& input);
+            std::string _layerShader(const std::string& input);
             void _displayShadersReset();
 #if defined(TLRENDER_OCIO)
             std::shared_ptr<OCIOData> _ocioData(const std::string& input);
+            std::shared_ptr<OCIOStage> _layerStage(const std::string& input);
             void _ocioErase(const std::string& ocioKey);
             void _ocioError(const std::string&);
+            void _layerError(const std::string&);
 #endif // TLRENDER_OCIO
 
             std::shared_ptr<ftk::gpu::OffscreenBuffer> _buffer(

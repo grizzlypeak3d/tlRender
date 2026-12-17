@@ -79,6 +79,14 @@ namespace tl
                     "observeLUTOptions",
                     &Viewport::observeLUTOptions)
                 .def_prop_rw(
+                    "look",
+                    &Viewport::getLook,
+                    &Viewport::setLook,
+                    nb::rv_policy::copy)
+                .def_prop_ro(
+                    "observeLook",
+                    &Viewport::observeLook)
+                .def_prop_rw(
                     "imageOptions",
                     &Viewport::getImageOptions,
                     &Viewport::setImageOptions,

@@ -65,10 +65,8 @@ namespace tl
             }
 
             std::string displayFragmentSourceMSL(
-                const ShaderStage& toLinear,
                 const ShaderStage& ocio,
-                const ShaderStage& lut,
-                LUTOrder lutOrder)
+                const ShaderStage& lut)
             {
                 DisplayShaderInputs inputs;
                 inputs.uniforms = "u.";
@@ -83,7 +81,6 @@ namespace tl
                     "    float2   magnifyAxes;\n"
                     "    float2   sourceSize;\n"
                     "    int      channels;\n"
-                    "    int      negative;\n"
                     "    int      mirrorX;\n"
                     "    int      mirrorY;\n"
                     "    int      colorEnabled;\n"
@@ -100,7 +97,6 @@ namespace tl
                     "};\n"
                     "\n" +
                     getColorShaderFunctions(ShaderLanguage::MSL) + "\n" +
-                    toLinear.mslDef + "\n" +
                     ocio.mslDef + "\n" +
                     lut.mslDef + "\n" +
                     "fragment float4 fragmentMain(\n"
@@ -108,34 +104,34 @@ namespace tl
                     "    constant Uniforms& u [[buffer(0)]],\n"
                     "    texture2d<float> t0 [[texture(0)]],\n"
                     "    sampler s0 [[sampler(0)]]" +
-                    toLinear.mslArgs + ocio.mslArgs + lut.mslArgs + ")\n"
+                    ocio.mslArgs + lut.mslArgs + ")\n"
                     "{\n"
                     "    float4 outColor;\n" +
                     getDisplayShaderBody(
                         inputs,
-                        getColorStageCalls(lutOrder, lut.mslCall, toLinear.mslCall, ocio.mslCall)) +
+                        { ocio.mslCall, lut.mslCall }) +
                     "    return outColor;\n"
                     "}\n";
             }
 
-            std::string toLinearFragmentSourceMSL(const ShaderStage& toLinear)
+            std::string layerFragmentSourceMSL(const ShaderStage& layer)
             {
                 return header +
                     "struct Uniforms\n"
                     "{\n"
-                    "    float4 color;\n"
+                    "    int negative;\n"
                     "};\n"
                     "\n" +
-                    toLinear.mslDef + "\n" +
+                    layer.mslDef + "\n" +
                     "fragment float4 fragmentMain(\n"
                     "    VertexOut in [[stage_in]],\n"
                     "    constant Uniforms& u [[buffer(0)]],\n"
                     "    texture2d<float> t0 [[texture(0)]],\n"
                     "    sampler s0 [[sampler(0)]]" +
-                    toLinear.mslArgs + ")\n"
+                    layer.mslArgs + ")\n"
                     "{\n"
-                    "    float4 outColor = t0.sample(s0, in.uv);\n"
-                    "    " + toLinear.mslCall + "\n"
+                    "    float4 outColor = t0.sample(s0, in.uv);\n" +
+                    getLayerShaderBody("u.", layer.mslCall) +
                     "    return outColor;\n"
                     "}\n";
             }
@@ -313,10 +309,8 @@ namespace tl
             }
 
             std::string displayFragmentSourceGLSL(
-                const ShaderStage& toLinear,
                 const ShaderStage& ocio,
-                const ShaderStage& lut,
-                LUTOrder lutOrder)
+                const ShaderStage& lut)
             {
                 DisplayShaderInputs inputs;
                 inputs.uniforms = "u.";
@@ -333,7 +327,6 @@ namespace tl
                     "    vec2  magnifyAxes;\n"
                     "    vec2  sourceSize;\n"
                     "    int   channels;\n"
-                    "    int   negative;\n"
                     "    int   mirrorX;\n"
                     "    int   mirrorY;\n"
                     "    int   colorEnabled;\n"
@@ -350,32 +343,31 @@ namespace tl
                     "} u;\n"
                     "\n" +
                     getColorShaderFunctions(ShaderLanguage::GLSL_VK) + "\n" +
-                    toLinear.glslDef + "\n" +
                     ocio.glslDef + "\n" +
                     lut.glslDef + "\n" +
                     "void main()\n"
                     "{\n" +
                     getDisplayShaderBody(
                         inputs,
-                        getColorStageCalls(lutOrder, lut.glslCall, toLinear.glslCall, ocio.glslCall)) +
+                        { ocio.glslCall, lut.glslCall }) +
                     "}\n";
             }
 
-            std::string toLinearFragmentSourceGLSL(const ShaderStage& toLinear)
+            std::string layerFragmentSourceGLSL(const ShaderStage& layer)
             {
                 return headerGLSL +
                     "layout(set = 2, binding = 0) uniform sampler2D s0;\n"
                     "\n"
                     "layout(set = 3, binding = 0) uniform Uniforms\n"
                     "{\n"
-                    "    vec4 color;\n"
+                    "    int negative;\n"
                     "} u;\n"
                     "\n" +
-                    toLinear.glslDef + "\n" +
+                    layer.glslDef + "\n" +
                     "void main()\n"
                     "{\n"
-                    "    outColor = texture(s0, fTexture);\n"
-                    "    " + toLinear.glslCall + "\n"
+                    "    outColor = texture(s0, fTexture);\n" +
+                    getLayerShaderBody("u.", layer.glslCall) +
                     "}\n";
             }
 
@@ -516,21 +508,19 @@ namespace tl
         }
 
         ftk::gpu::ShaderSource displayFragmentSource(
-            const ShaderStage& toLinear,
             const ShaderStage& ocio,
-            const ShaderStage& lut,
-            LUTOrder lutOrder)
+            const ShaderStage& lut)
         {
             return
             {
-                displayFragmentSourceMSL(toLinear, ocio, lut, lutOrder),
-                displayFragmentSourceGLSL(toLinear, ocio, lut, lutOrder)
+                displayFragmentSourceMSL(ocio, lut),
+                displayFragmentSourceGLSL(ocio, lut)
             };
         }
 
-        ftk::gpu::ShaderSource toLinearFragmentSource(const ShaderStage& toLinear)
+        ftk::gpu::ShaderSource layerFragmentSource(const ShaderStage& layer)
         {
-            return { toLinearFragmentSourceMSL(toLinear), toLinearFragmentSourceGLSL(toLinear) };
+            return { layerFragmentSourceMSL(layer), layerFragmentSourceGLSL(layer) };
         }
 
         ftk::gpu::ShaderSource dissolveFragmentSource()

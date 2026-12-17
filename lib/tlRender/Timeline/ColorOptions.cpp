@@ -179,6 +179,14 @@ namespace tl
         json["Order"] = to_string(value.order);
     }
 
+    void to_json(nlohmann::json& json, const LookItem& value)
+    {
+        json["Enabled"] = value.enabled;
+        json["FileName"] = value.fileName;
+        json["Direction"] = to_string(value.direction);
+        json["ColorSpace"] = value.colorSpace;
+    }
+
     void from_json(const nlohmann::json& json, OCIOOptions& value)
     {
         json.at("Enabled").get_to(value.enabled);
@@ -201,5 +209,13 @@ namespace tl
             from_string(json.at("Direction").get<std::string>(), value.direction);
         }
         from_string(json.at("Order").get<std::string>(), value.order);
+    }
+
+    void from_json(const nlohmann::json& json, LookItem& value)
+    {
+        json.at("Enabled").get_to(value.enabled);
+        json.at("FileName").get_to(value.fileName);
+        from_string(json.at("Direction").get<std::string>(), value.direction);
+        json.at("ColorSpace").get_to(value.colorSpace);
     }
 }

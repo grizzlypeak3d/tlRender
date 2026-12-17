@@ -101,6 +101,7 @@ namespace tl
                 .def_rw("clipRectScale", &DisplayOptions::clipRectScale)
                 .def_rw("ocio", &DisplayOptions::ocio)
                 .def_rw("lut", &DisplayOptions::lut)
+                .def_rw("look", &DisplayOptions::look)
                 .def(nanobind::self == nanobind::self)
                 .def(nanobind::self != nanobind::self);
 

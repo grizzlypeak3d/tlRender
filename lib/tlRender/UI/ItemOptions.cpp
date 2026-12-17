@@ -157,6 +157,7 @@ namespace tl
             json["ClipRectScale"] = value.clipRectScale;
             json["OCIO"] = value.ocio;
             json["LUT"] = value.lut;
+            json["Look"] = value.look;
         }
 
         void from_json(const nlohmann::json& json, ItemOptions& value)
@@ -178,6 +179,12 @@ namespace tl
             json["ClipRectScale"].get_to(value.clipRectScale);
             json["OCIO"].get_to(value.ocio);
             json["LUT"].get_to(value.lut);
+            // Not required: options written before there was a look still
+            // load.
+            if (json.contains("Look"))
+            {
+                json["Look"].get_to(value.look);
+            }
         }
     }
 }

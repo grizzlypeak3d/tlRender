@@ -671,25 +671,36 @@ namespace tl
             // says what linear is; otherwise the composite stays in the
             // source space and the display transform carries the whole
             // conversion, as before.
-            bool perLayer = false;
+            bool sceneLinear = false;
             std::vector<std::pair<std::string, std::string> > layerInputs;
 #if defined(TLRENDER_OCIO)
             layerInputs = p.ocio.getLayerInputs(videoFrame, displayOptions.ocioInput);
             const std::string probe = getFirstLayerInput(layerInputs);
-            if (!probe.empty())
+            const auto ocioData = !probe.empty() ? _ocioData(probe) : nullptr;
+            if (ocioData)
             {
-                const auto data = _ocioData(probe);
-                perLayer = data && data->toLinear.shaderDesc;
+                sceneLinear = ocioData->sceneLinear;
+            }
+            else
+            {
+                layerInputs.clear();
             }
 #endif // TLRENDER_OCIO
+            layerInputs.resize(videoFrame.layers.size());
 
-            // Draw a layer image, through an input color space to scene
-            // linear when one is given. The transform is a second pass: the
+            // The same pass applies what is to the picture as it came, with
+            // color management or without: the negative, and the files of
+            // the LUT and the look.
+            const bool negative = displayOptions.negative;
+            const bool layerPass = sceneLinear || negative || !p.layerFiles.empty();
+
+            // Draw a layer image, through its files and its input's conversion
+            // to linear where there is either. That is a second pass: the
             // image draws into an intermediate at its place in the buffer,
-            // and the intermediate is copied through the transform into
+            // and the intermediate is copied through the layer shader into
             // whatever was bound. The caller's blend state applies to the
             // copy, so fades behave as they would have.
-            const auto drawLayerImage = [this, &offscreenBufferSize, &transform, colorBuffer](
+            const auto drawLayerImage = [this, &offscreenBufferSize, &transform, colorBuffer, layerPass, negative](
                 const std::shared_ptr<ftk::Image>& image,
                 const ftk::Box2I& box,
                 const ftk::Color4F& color,
@@ -698,12 +709,12 @@ namespace tl
             {
                 FTK_P();
                 std::shared_ptr<ftk::gl::Shader> shader;
-#if defined(TLRENDER_OCIO)
-                if (!input.empty())
+                if (layerPass)
                 {
-                    shader = _toLinearShader(input);
+                    shader = _layerShader(
+                        input,
+                        getLayerNegative(negative, imageOptions.alphaBlend));
                 }
-#endif // TLRENDER_OCIO
                 if (shader)
                 {
                     ftk::gl::OffscreenBufferOptions layerBufferOptions;
@@ -742,14 +753,14 @@ namespace tl
                 glActiveTexture(static_cast<GLenum>(GL_TEXTURE0));
                 glBindTexture(GL_TEXTURE_2D, p.buffers["layer"]->getColorID());
 #if defined(TLRENDER_OCIO)
-                if (p.ocioToLinearBound)
+                if (p.layerBound)
                 {
-                    for (size_t i = 0; i < p.ocioToLinearBound->toLinear.textures.size(); ++i)
+                    for (size_t i = 0; i < p.layerBound->textures.size(); ++i)
                     {
                         glActiveTexture(GL_TEXTURE0 + 1 + i);
                         glBindTexture(
-                            p.ocioToLinearBound->toLinear.textures[i].type,
-                            p.ocioToLinearBound->toLinear.textures[i].id);
+                            p.layerBound->textures[i].type,
+                            p.layerBound->textures[i].id);
                     }
                 }
 #endif // TLRENDER_OCIO
@@ -789,14 +800,8 @@ namespace tl
                 for (size_t layerIndex = 0; layerIndex < videoFrame.layers.size(); ++layerIndex)
                 {
                     const auto& layer = videoFrame.layers[layerIndex];
-                    const std::string layerInput =
-                        perLayer && layerIndex < layerInputs.size() ?
-                        layerInputs[layerIndex].first :
-                        std::string();
-                    const std::string layerInputB =
-                        perLayer && layerIndex < layerInputs.size() ?
-                        layerInputs[layerIndex].second :
-                        std::string();
+                    const std::string layerInput = layerInputs[layerIndex].first;
+                    const std::string layerInputB = layerInputs[layerIndex].second;
                     switch (layer.transition)
                     {
                         case Transition::Dissolve:
@@ -1035,7 +1040,7 @@ namespace tl
                 // up from the scene linear role; the item's input was
                 // already applied per layer.
                 const auto displayShader = _displayShader(
-                    perLayer ? std::string("scene_linear") : displayOptions.ocioInput);
+                    sceneLinear ? std::string("scene_linear") : displayOptions.ocioInput);
                 displayShader->setUniform("transform.mvp", mvp);
                 displayShader->setUniform("textureSampler", 0);
                 // Enlarging is sampled here rather than resampled into a
@@ -1064,7 +1069,6 @@ namespace tl
                 // tl::getDisplayColorValues().
                 const DisplayColorValues values = getDisplayColorValues(displayOptions);
                 displayShader->setUniform("channels", values.channels);
-                displayShader->setUniform("negative", values.negative);
                 displayShader->setUniform("mirrorX", displayOptions.mirror.x);
                 displayShader->setUniform("mirrorY", displayOptions.mirror.y);
                 displayShader->setUniform("colorEnabled", values.colorEnabled);
@@ -1106,14 +1110,6 @@ namespace tl
 #if defined(TLRENDER_OCIO)
                 if (p.ocioDataBound)
                 {
-                    for (size_t i = 0; i < p.ocioDataBound->toLinear.textures.size(); ++i)
-                    {
-                        glActiveTexture(GL_TEXTURE0 + texturesOffset + i);
-                        glBindTexture(
-                            p.ocioDataBound->toLinear.textures[i].type,
-                            p.ocioDataBound->toLinear.textures[i].id);
-                    }
-                    texturesOffset += p.ocioDataBound->toLinear.textures.size();
                     for (size_t i = 0; i < p.ocioDataBound->display.textures.size(); ++i)
                     {
                         glActiveTexture(GL_TEXTURE0 + texturesOffset + i);
@@ -1123,16 +1119,16 @@ namespace tl
                     }
                     texturesOffset += p.ocioDataBound->display.textures.size();
                 }
-                if (p.lutData)
+                if (p.lut)
                 {
-                    for (size_t i = 0; i < p.lutData->textures.size(); ++i)
+                    for (size_t i = 0; i < p.lut->textures.size(); ++i)
                     {
                         glActiveTexture(GL_TEXTURE0 + texturesOffset + i);
                         glBindTexture(
-                            p.lutData->textures[i].type,
-                            p.lutData->textures[i].id);
+                            p.lut->textures[i].type,
+                            p.lut->textures[i].id);
                     }
-                    texturesOffset += p.lutData->textures.size();
+                    texturesOffset += p.lut->textures.size();
                 }
 #endif // TLRENDER_OCIO
 

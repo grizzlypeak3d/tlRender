@@ -13,6 +13,7 @@
 #include <array>
 #include <cstdlib>
 #include <filesystem>
+#include <limits>
 #include <list>
 #include <mutex>
 
@@ -36,14 +37,6 @@ namespace tl
         {}
 
         OCIOStage::~OCIOStage()
-        {
-            for (size_t i = 0; i < textures.size(); ++i)
-            {
-                glDeleteTextures(1, &textures[i].id);
-            }
-        }
-
-        OCIOLUTData::~OCIOLUTData()
         {
             for (size_t i = 0; i < textures.size(); ++i)
             {
@@ -92,11 +85,14 @@ namespace tl
             }
 
             // Compile a processor for the GPU: the shader function under
-            // the given names, and the textures it samples.
-            void ocioStageInit(
+            // the given names, and the textures it samples. Returns false,
+            // with no textures made, when there are more than the most
+            // given.
+            bool ocioStageInit(
                 OCIOStage& stage,
                 const char* functionName,
-                const char* resourcePrefix)
+                const char* resourcePrefix,
+                size_t texturesMax = std::numeric_limits<size_t>::max())
             {
                 stage.gpuProcessor = stage.processor->getDefaultGPUProcessor();
                 if (!stage.gpuProcessor)
@@ -112,6 +108,11 @@ namespace tl
                 stage.shaderDesc->setFunctionName(functionName);
                 stage.shaderDesc->setResourcePrefix(resourcePrefix);
                 stage.gpuProcessor->extractGpuShaderInfo(stage.shaderDesc);
+                if (static_cast<size_t>(stage.shaderDesc->getNum3DTextures()) +
+                    stage.shaderDesc->getNumTextures() > texturesMax)
+                {
+                    return false;
+                }
 
                 // Create 3D textures.
                 glPixelStorei(GL_UNPACK_ALIGNMENT, 4);
@@ -228,9 +229,10 @@ namespace tl
                         samplerName,
                         (ftk::gl::isGLES() || height > 1) ? GL_TEXTURE_2D : GL_TEXTURE_1D));
                 }
+                return true;
             }
 
-            // Build the two stages from the configuration's processors.
+            // Build the display's stage from the configuration's processors.
             void ocioDataInit(OCIOData& data, const OCIOOptions& options)
             {
                 // The processors are the same whatever draws with them; see
@@ -240,14 +242,7 @@ namespace tl
                 data.config = processors.config;
                 data.transform = processors.transform;
                 data.lvp = processors.lvp;
-                if (processors.toLinear)
-                {
-                    data.toLinear.processor = processors.toLinear;
-                    ocioStageInit(
-                        data.toLinear,
-                        "ocioToLinearFunc",
-                        "ocioToLinear");
-                }
+                data.sceneLinear = processors.sceneLinear;
                 data.display.processor = processors.display;
                 ocioStageInit(data.display, "ocioFunc", "ocio");
             }
@@ -355,7 +350,6 @@ namespace tl
 
 #if defined(TLRENDER_OCIO)
             p.ocioDataBound.reset();
-            p.ocioToLinearBound.reset();
 
             // Switch to this set of options rather than throwing away what
             // the last set built: the viewport and the timeline items pass
@@ -408,160 +402,31 @@ namespace tl
             if (value == p.lutOptions)
                 return;
 
-#if defined(TLRENDER_OCIO)
-            p.lutData.reset();
-#endif // TLRENDER_OCIO
-
+            // The display's shader has the LUT only when it is after it:
+            // before, the LUT is one of the layers' files.
+            const bool display = isDisplayLUT(p.lutOptions) || isDisplayLUT(value);
             p.lutOptions = value;
+            p.layerFiles = getLayerFiles(p.lutOptions, p.look);
+            if (!display)
+                return;
 
 #if defined(TLRENDER_OCIO)
+            p.lut.reset();
+
             // A LUT that cannot be read -- a file since moved, or one a
             // review names on another machine -- leaves the picture as it is
             // rather than taking it away: the error is logged and the display
-            // draws without the LUT. Throwing from here stopped the draw it
-            // was called from, so the viewport showed nothing. The LUT is
-            // built apart and kept only once it is whole, so a failure
-            // partway leaves nothing half made behind.
-            if (p.lutOptions.enabled && !p.lutOptions.fileName.empty())
+            // draws without the LUT. The LUT is built apart and kept only
+            // once it is whole, so a failure partway leaves nothing half
+            // made behind.
+            if (isDisplayLUT(p.lutOptions))
             {
                 try
                 {
-                    auto lutData = std::make_unique<OCIOLUTData>();
-
-                    const OCIOLUTProcessor processor = getOCIOLUTProcessor(p.lutOptions);
-                    lutData->config = processor.config;
-                    lutData->transform = processor.transform;
-                    lutData->processor = processor.processor;
-                    lutData->gpuProcessor = lutData->processor->getDefaultGPUProcessor();
-                    if (!lutData->gpuProcessor)
-                    {
-                        throw std::runtime_error("Cannot get OCIO GPU processor");
-                    }
-                    lutData->shaderDesc = OCIO::GpuShaderDesc::CreateShaderDesc();
-                    if (!lutData->shaderDesc)
-                    {
-                        throw std::runtime_error("Cannot create OCIO shader description");
-                    }
-                    lutData->shaderDesc->setLanguage(getGpuLanguage());
-                    lutData->shaderDesc->setFunctionName("lutFunc");
-                    lutData->shaderDesc->setResourcePrefix("lut");
-                    lutData->gpuProcessor->extractGpuShaderInfo(lutData->shaderDesc);
-
-                    // Create 3D textures.
-                    glPixelStorei(GL_UNPACK_ALIGNMENT, 4);
-                    if (!ftk::gl::isGLES())
-                    {
-                        // ES has no byte swapping; the data is native order.
-                        glPixelStorei(GL_UNPACK_SWAP_BYTES, 0);
-                    }
-                    const unsigned num3DTextures = lutData->shaderDesc->getNum3DTextures();
-                    unsigned currentTexture = 0;
-                    for (unsigned i = 0; i < num3DTextures; ++i, ++currentTexture)
-                    {
-                        const char* textureName = nullptr;
-                        const char* samplerName = nullptr;
-                        unsigned edgelen = 0;
-                        OCIO::Interpolation interpolation = OCIO::INTERP_LINEAR;
-                        lutData->shaderDesc->get3DTexture(i, textureName, samplerName, edgelen, interpolation);
-                        if (!textureName ||
-                            !*textureName ||
-                            !samplerName ||
-                            !*samplerName ||
-                            0 == edgelen)
-                        {
-                                throw std::runtime_error("The OCIO texture data is corrupted");
-                        }
-
-                        const float* values = nullptr;
-                        lutData->shaderDesc->get3DTextureValues(i, values);
-                        if (!values)
-                        {
-                                throw std::runtime_error("The OCIO texture values are missing");
-                        }
-
-                        unsigned textureId = 0;
-                        glGenTextures(1, &textureId);
-                        glBindTexture(GL_TEXTURE_3D, textureId);
-                        setTextureParameters(GL_TEXTURE_3D, interpolation);
-                        glTexImage3D(GL_TEXTURE_3D, 0, getLutInternalFormatRGB(), edgelen, edgelen, edgelen, 0, GL_RGB, GL_FLOAT, values);
-                        lutData->textures.push_back(OCIOTexture(textureId, textureName, samplerName, GL_TEXTURE_3D));
-                    }
-
-                    // Create 1D textures.
-                    const unsigned numTextures = lutData->shaderDesc->getNumTextures();
-                    for (unsigned i = 0; i < numTextures; ++i, ++currentTexture)
-                    {
-                        const char* textureName = nullptr;
-                        const char* samplerName = nullptr;
-                        unsigned width = 0;
-                        unsigned height = 0;
-                        OCIO::GpuShaderDesc::TextureType channel = OCIO::GpuShaderDesc::TEXTURE_RGB_CHANNEL;
-                        OCIO::GpuShaderDesc::TextureDimensions dimensions = OCIO::GpuShaderDesc::TEXTURE_1D;
-                        OCIO::Interpolation interpolation = OCIO::INTERP_LINEAR;
-                        lutData->shaderDesc->getTexture(
-                            i, textureName,
-                            samplerName,
-                            width,
-                            height,
-                            channel,
-                            dimensions,
-                            interpolation);
-                        if (!textureName ||
-                            !*textureName ||
-                            !samplerName ||
-                            !*samplerName ||
-                            width == 0)
-                        {
-                                throw std::runtime_error("The OCIO texture data is corrupted");
-                        }
-
-                        const float* values = nullptr;
-                        lutData->shaderDesc->getTextureValues(i, values);
-                        if (!values)
-                        {
-                                throw std::runtime_error("The OCIO texture values are missing");
-                        }
-
-                        unsigned textureId = 0;
-                        GLint internalformat = getLutInternalFormatRGB();
-                        GLenum format = GL_RGB;
-                        if (OCIO::GpuShaderCreator::TEXTURE_RED_CHANNEL == channel)
-                        {
-                            internalformat = getLutInternalFormatR();
-                            format = GL_RED;
-                        }
-                        glGenTextures(1, &textureId);
-                        switch (dimensions)
-                        {
-                        case OCIO::GpuShaderDesc::TEXTURE_1D:
-                            if (ftk::gl::isGLES())
-                            {
-                                // ES has no 1D textures; the ES shader samples a
-                                // height of one.
-                                glBindTexture(GL_TEXTURE_2D, textureId);
-                                setTextureParameters(GL_TEXTURE_2D, interpolation);
-                                glTexImage2D(GL_TEXTURE_2D, 0, internalformat, width, 1, 0, format, GL_FLOAT, values);
-                            }
-                            else
-                            {
-                                glBindTexture(GL_TEXTURE_1D, textureId);
-                                setTextureParameters(GL_TEXTURE_1D, interpolation);
-                                glTexImage1D(GL_TEXTURE_1D, 0, internalformat, width, 0, format, GL_FLOAT, values);
-                            }
-                            break;
-                        case OCIO::GpuShaderDesc::TEXTURE_2D:
-                            glBindTexture(GL_TEXTURE_2D, textureId);
-                            setTextureParameters(GL_TEXTURE_2D, interpolation);
-                            glTexImage2D(GL_TEXTURE_2D, 0, internalformat, width, height, 0, format, GL_FLOAT, values);
-                            break;
-                        }
-                        lutData->textures.push_back(OCIOTexture(
-                            textureId,
-                            textureName,
-                            samplerName,
-                            (ftk::gl::isGLES() || height > 1) ? GL_TEXTURE_2D : GL_TEXTURE_1D));
-                    }
-                    p.lutData = std::move(lutData);
+                    auto lut = std::make_unique<OCIOStage>();
+                    lut->processor = getOCIOLUTProcessor(p.lutOptions).processor;
+                    ocioStageInit(*lut, "lutFunc", "lut");
+                    p.lut = std::move(lut);
                 }
                 catch (const std::exception& e)
                 {
@@ -580,6 +445,15 @@ namespace tl
 
             _displayShadersReset();
             _displayShader();
+        }
+
+        void Render::setLook(const std::vector<LookItem>& value)
+        {
+            FTK_P();
+            if (value == p.look)
+                return;
+            p.look = value;
+            p.layerFiles = getLayerFiles(p.lutOptions, p.look);
         }
 
         ftk::Size2I Render::getRenderSize() const
@@ -685,38 +559,28 @@ namespace tl
 #endif // TLRENDER_OCIO
             if (!p.shaders[key])
             {
-                std::string toLinearDef;
-                std::string toLinear;
                 std::string ocioDef;
                 std::string ocio;
                 std::string lutDef;
                 std::string lut;
 
 #if defined(TLRENDER_OCIO)
-                if (ocioData && ocioData->toLinear.shaderDesc)
-                {
-                    toLinearDef = ocioData->toLinear.shaderDesc->getShaderText();
-                    toLinear = "outColor = ocioToLinearFunc(outColor);";
-                }
                 if (ocioData && ocioData->display.shaderDesc)
                 {
                     ocioDef = ocioData->display.shaderDesc->getShaderText();
                     ocio = "outColor = ocioFunc(outColor);";
                 }
-                if (p.lutData && p.lutData->shaderDesc)
+                if (p.lut && p.lut->shaderDesc)
                 {
-                    lutDef = p.lutData->shaderDesc->getShaderText();
+                    lutDef = p.lut->shaderDesc->getShaderText();
                     lut = "outColor = lutFunc(outColor);";
                 }
 #endif // TLRENDER_OCIO
                 const std::string source = displayFragmentSource(
-                    toLinearDef,
-                    toLinear,
                     ocioDef,
                     ocio,
                     lutDef,
-                    lut,
-                    p.lutOptions.order);
+                    lut);
                 p.shaders[key] = ftk::gl::Shader::create(vertexSource(), source);
             }
             const auto shader = p.shaders[key];
@@ -726,13 +590,6 @@ namespace tl
             size_t texturesOffset = 1;
             if (ocioData)
             {
-                for (size_t i = 0; i < ocioData->toLinear.textures.size(); ++i)
-                {
-                    shader->setUniform(
-                        ocioData->toLinear.textures[i].sampler,
-                        static_cast<int>(texturesOffset + i));
-                }
-                texturesOffset += ocioData->toLinear.textures.size();
                 for (size_t i = 0; i < ocioData->display.textures.size(); ++i)
                 {
                     shader->setUniform(
@@ -741,15 +598,15 @@ namespace tl
                 }
                 texturesOffset += ocioData->display.textures.size();
             }
-            if (p.lutData)
+            if (p.lut)
             {
-                for (size_t i = 0; i < p.lutData->textures.size(); ++i)
+                for (size_t i = 0; i < p.lut->textures.size(); ++i)
                 {
                     shader->setUniform(
-                        p.lutData->textures[i].sampler,
+                        p.lut->textures[i].sampler,
                         static_cast<int>(texturesOffset + i));
                 }
-                texturesOffset += p.lutData->textures.size();
+                texturesOffset += p.lut->textures.size();
             }
 #endif // TLRENDER_OCIO
             return shader;
@@ -771,40 +628,139 @@ namespace tl
         }
 #endif // TLRENDER_OCIO
 
-        std::shared_ptr<ftk::gl::Shader> Render::_toLinearShader(
-            const std::string& input)
+#if defined(TLRENDER_OCIO)
+        std::shared_ptr<OCIOStage> Render::_layerStage(const std::string& input)
         {
             FTK_P();
-            std::shared_ptr<ftk::gl::Shader> out;
-#if defined(TLRENDER_OCIO)
-            const auto ocioData = _ocioData(input);
-            if (ocioData && ocioData->toLinear.shaderDesc)
+            const std::string key =
+                p.ocio.getKey() + '\n' +
+                input + '\n' +
+                getLayerFilesKey(p.layerFiles);
+            for (auto i = p.layers.begin(); i != p.layers.end(); ++i)
             {
-                const std::string key =
-                    "toLinear:" + p.ocio.getKey() + '\n' + input;
-                if (!p.shaders[key])
+                if (i->first == key)
                 {
-                    const std::string source = toLinearFragmentSource(
-                        ocioData->toLinear.shaderDesc->getShaderText(),
-                        "outColor = ocioToLinearFunc(outColor);");
-                    p.shaders[key] = ftk::gl::Shader::create(vertexSource(), source);
+                    p.layers.splice(p.layers.begin(), p.layers, i);
+                    return p.layers.front().second;
                 }
-                out = p.shaders[key];
-                out->bind();
-                out->setUniform("textureSampler", 0);
-                for (size_t i = 0; i < ocioData->toLinear.textures.size(); ++i)
+            }
+
+            std::shared_ptr<OCIOStage> stage;
+            try
+            {
+                OCIOOptions options = p.ocioOptions;
+                options.input = input;
+                std::vector<LookItem> files = p.layerFiles;
+                std::function<void(const std::string&)> error = [this](const std::string& what)
+                {
+                    _layerError(what);
+                };
+                GLint units = 16;
+                glGetIntegerv(GL_MAX_TEXTURE_IMAGE_UNITS, &units);
+                const size_t texturesMax = std::max(units, 2) - 1;
+                while (const auto processor = getOCIOLayerProcessor(options, files, error))
+                {
+                    stage = std::make_shared<OCIOStage>();
+                    stage->processor = processor;
+                    if (ocioStageInit(*stage, "layerFunc", "layer", texturesMax) || files.empty())
+                    {
+                        break;
+                    }
+                    // One texture or more for each LUT, beside the picture's.
+                    stage.reset();
+                    _layerError(ftk::Format("No textures left for \"{0}\"").
+                        arg(files.back().fileName));
+                    files.pop_back();
+                    error = nullptr;
+                }
+            }
+            catch (const std::exception& e)
+            {
+                stage.reset();
+                _ocioError(e.what());
+            }
+            p.layers.push_front(std::make_pair(key, stage));
+
+            while (p.layers.size() > layerProcessorsMax)
+            {
+                const auto last = p.layers.back().second;
+                p.layers.pop_back();
+                if (last &&
+                    !last->shaderName.empty() &&
+                    std::none_of(
+                        p.layers.begin(),
+                        p.layers.end(),
+                        [&last](const auto& value)
+                        {
+                            return value.second && value.second->shaderName == last->shaderName;
+                        }))
+                {
+                    p.shaders.erase(last->shaderName);
+                }
+            }
+            return stage;
+        }
+#endif // TLRENDER_OCIO
+
+        std::shared_ptr<ftk::gl::Shader> Render::_layerShader(
+            const std::string& input,
+            int negative)
+        {
+            FTK_P();
+            std::string name = "layer:";
+#if defined(TLRENDER_OCIO)
+            p.layerBound = _layerStage(input);
+            if (p.layerBound)
+            {
+                if (p.layerBound->shaderName.empty())
+                {
+                    p.layerBound->shaderName = name + p.layerBound->shaderDesc->getShaderText();
+                }
+                name = p.layerBound->shaderName;
+            }
+#endif // TLRENDER_OCIO
+            auto& out = p.shaders[name];
+            if (!out)
+            {
+                std::string layerDef;
+                std::string layer;
+#if defined(TLRENDER_OCIO)
+                if (p.layerBound)
+                {
+                    layerDef = p.layerBound->shaderDesc->getShaderText();
+                    layer = "outColor = layerFunc(outColor);";
+                }
+#endif // TLRENDER_OCIO
+                out = ftk::gl::Shader::create(
+                    vertexSource(),
+                    layerFragmentSource(layerDef, layer));
+            }
+            out->bind();
+            out->setUniform("textureSampler", 0);
+            out->setUniform("negative", negative);
+#if defined(TLRENDER_OCIO)
+            if (p.layerBound)
+            {
+                for (size_t i = 0; i < p.layerBound->textures.size(); ++i)
                 {
                     out->setUniform(
-                        ocioData->toLinear.textures[i].sampler,
+                        p.layerBound->textures[i].sampler,
                         static_cast<int>(1 + i));
                 }
-                p.ocioToLinearBound = ocioData;
             }
 #endif // TLRENDER_OCIO
             return out;
         }
 
 #if defined(TLRENDER_OCIO)
+        void Render::_layerError(const std::string& what)
+        {
+            if (auto logSystem = _logSystem.lock())
+            {
+                logSystem->print("tl::gl::Render", what, ftk::LogType::Error);
+            }
+        }
+
         void Render::_ocioError(const std::string& what)
         {
             // Once for each set of options and input, since a failure is
@@ -821,19 +777,15 @@ namespace tl
         void Render::_ocioErase(const std::string& ocioKey)
         {
             FTK_P();
-            // The display and to-linear shaders compiled for one set of
-            // options, which the cache has let go of. Both are keyed by the
-            // options followed by the input color space.
-            const std::string suffix = ocioKey + '\n';
-            for (const std::string prefix : { "display:", "toLinear:" })
+            // The display shaders compiled for one set of options, which the
+            // cache has let go of. They are keyed by the options followed by
+            // the input color space.
+            const std::string begin = "display:" + ocioKey + '\n';
+            auto i = p.shaders.lower_bound(begin);
+            while (i != p.shaders.end() &&
+                0 == i->first.compare(0, begin.size(), begin))
             {
-                const std::string begin = prefix + suffix;
-                auto i = p.shaders.lower_bound(begin);
-                while (i != p.shaders.end() &&
-                    0 == i->first.compare(0, begin.size(), begin))
-                {
-                    i = p.shaders.erase(i);
-                }
+                i = p.shaders.erase(i);
             }
         }
 #endif // TLRENDER_OCIO
@@ -841,13 +793,12 @@ namespace tl
         void Render::_displayShadersReset()
         {
             FTK_P();
-            // The display and to-linear shaders are keyed by the input
-            // color space; drop them all.
+            // The display shaders are keyed by the input color space; drop
+            // them all.
             auto i = p.shaders.begin();
             while (i != p.shaders.end())
             {
-                if (0 == i->first.compare(0, 8, "display:") ||
-                    0 == i->first.compare(0, 9, "toLinear:"))
+                if (0 == i->first.compare(0, 8, "display:"))
                 {
                     i = p.shaders.erase(i);
                 }

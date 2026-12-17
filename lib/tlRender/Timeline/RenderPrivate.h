@@ -36,46 +36,29 @@ namespace tl
     //! Get a box transformed by a matrix, to whole pixels.
     TL_TIMELINE_API ftk::Box2I xform(const ftk::Box2I&, const ftk::M44F&);
 
-    //! A stage of the color a picture is shown through.
-    enum class ColorStage
-    {
-        //! The LUT file.
-        LUT,
-        //! The input color space to scene linear: the first half of the
-        //! OCIO transform, when the configuration names that role.
-        ToLinear,
-        //! The color corrections: the color matrix, levels, exposure and
-        //! soft clip, which are not OCIO's.
-        Corrections,
-        //! The display transform: the second half of the OCIO transform,
-        //! or all of it.
-        Display
-    };
+    // The color a picture is shown through, in the order it is applied, by
+    // every renderer and the thumbnails:
+    //
+    // - To each layer as it comes in, ahead of putting the layers
+    //   together: the negative, the LUT when its order is
+    //   LUTOrder::PreConfig, the look, and the input color space to scene
+    //   linear, which is the first half of the OCIO transform when the
+    //   configuration names that role. The files and the conversion are one
+    //   processor, from getOCIOLayerProcessor().
+    // - The color corrections: the color matrix, levels, exposure and soft
+    //   clip, which are not OCIO's and operate on linear values (#328).
+    // - The display transform: the second half of the OCIO transform, or
+    //   all of it.
+    // - The LUT, when its order is LUTOrder::PostConfig.
 
-    //! Get the color stages in the order they are applied: the corrections
-    //! between the transform to scene linear and the display transform, so
-    //! that they operate on linear values (#328), and the LUT on whichever
-    //! side of the color management it was asked for. Every renderer, and
-    //! the thumbnails, goes by this.
-    TL_TIMELINE_API std::vector<ColorStage> getColorStages(LUTOrder);
+    //! Get the files applied to a layer as it comes in, those that are on:
+    //! the LUT when its order is LUTOrder::PreConfig, and the look.
+    TL_TIMELINE_API std::vector<LookItem> getLayerFiles(
+        const LUTOptions&,
+        const std::vector<LookItem>& look);
 
-    //! The calls a shader makes for its color stages, either side of the
-    //! corrections, in the order getColorStages() gives: one to a line,
-    //! indented as given, and those of stages that are not there left out.
-    struct TL_TIMELINE_API_TYPE ColorStageCalls
-    {
-        std::string before;
-        std::string after;
-    };
-
-    //! Get the calls of a shader's color stages, each the statement that
-    //! applies that stage, or empty where there is none.
-    TL_TIMELINE_API ColorStageCalls getColorStageCalls(
-        LUTOrder,
-        const std::string& lut,
-        const std::string& toLinear,
-        const std::string& display,
-        const std::string& indent = "    ");
+    //! Get whether the LUT is applied after the display transform.
+    TL_TIMELINE_API bool isDisplayLUT(const LUTOptions&);
 
 #if defined(TLRENDER_OCIO)
     //! Get the configuration the options name, read once. Reading one
@@ -91,25 +74,52 @@ namespace tl
     //! by, so that two sets can be held at once.
     TL_TIMELINE_API std::string getOCIOOptionsKey(const OCIOOptions&);
 
-    //! The processors a set of options comes to, before either is a shader.
+    //! Get whether the options come to color management, given an input
+    //! color space.
+    TL_TIMELINE_API bool isOCIOActive(const OCIOOptions&);
+
+    //! The display's part of a set of options, before it is a shader.
     //!
     //! The transform is split around the color corrections when the
     //! configuration names a scene linear role, so they operate on linear
-    //! values (#328): toLinear is the first half and display the second.
-    //! Without the role toLinear is empty and display carries the whole
-    //! transform from the input, with the corrections ahead of it.
+    //! values (#328): the display starts from that role, and a layer gets
+    //! there through getOCIOLayerProcessor(). Without the role the display
+    //! carries the whole transform from the input, with the corrections
+    //! ahead of it.
     struct TL_TIMELINE_API_TYPE OCIOProcessors
     {
         OCIO_NAMESPACE::ConstConfigRcPtr config;
         OCIO_NAMESPACE::DisplayViewTransformRcPtr transform;
         OCIO_NAMESPACE::LegacyViewingPipelineRcPtr lvp;
-        OCIO_NAMESPACE::ConstProcessorRcPtr toLinear;
+        bool sceneLinear = false;
         OCIO_NAMESPACE::ConstProcessorRcPtr display;
     };
 
     //! Get the processors for a set of options. Throws when the
-    //! configuration, or either processor, cannot be had.
+    //! configuration, the input's conversion, or the display cannot be had.
     TL_TIMELINE_API OCIOProcessors getOCIOProcessors(const OCIOOptions&);
+
+    //! Get the processor a layer goes through as it comes in, as one group:
+    //! the files in order, each in its color space, and the input's
+    //! conversion to scene linear where the configuration has the role.
+    //! Null when there is nothing to do. With no input there is no color
+    //! management, only the files.
+    //!
+    //! A file that cannot be read, or whose color space is not in the
+    //! configuration, is left out, and error is told why. Throws when the
+    //! configuration or the input's conversion cannot be had.
+    TL_TIMELINE_API OCIO_NAMESPACE::ConstProcessorRcPtr getOCIOLayerProcessor(
+        const OCIOOptions&,
+        const std::vector<LookItem>& files,
+        const std::function<void(const std::string&)>& error = nullptr);
+
+    //! How many of what is built from the layers' processors a renderer
+    //! keeps: the files gone back and forth between, for each input color
+    //! space on screen.
+    const size_t layerProcessorsMax = 16;
+
+    //! Get what the data built from a layer's files is keyed by.
+    TL_TIMELINE_API std::string getLayerFilesKey(const std::vector<LookItem>&);
 
     //! The processor a LUT file comes to.
     struct TL_TIMELINE_API_TYPE OCIOLUTProcessor

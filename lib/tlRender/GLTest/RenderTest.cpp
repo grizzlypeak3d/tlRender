@@ -8,6 +8,10 @@
 
 #include <tlRender/Timeline/BackgroundOptions.h>
 #include <tlRender/Timeline/CPUColor.h>
+
+#if defined(TLRENDER_OCIO)
+#include <tlRender/TimelineTest/ColorCases.h>
+#endif // TLRENDER_OCIO
 #include <tlRender/Timeline/ColorOptions.h>
 #include <tlRender/Timeline/CompareOptions.h>
 #include <tlRender/Timeline/DisplayOptions.h>
@@ -1059,66 +1063,14 @@ namespace tl
             frame.size = size;
             frame.layers.push_back(layer);
 
-            auto config = OCIO::Config::CreateFromFile("ocio://default");
-            OCIOOptions ocio;
-            ocio.enabled = true;
-            ocio.config = OCIOConfig::BuiltIn;
-            ocio.input = "ACEScg";
-            ocio.display = config->getDefaultDisplay();
-            ocio.view = config->getDefaultView(ocio.display.c_str());
-            LUTOptions lut;
-            lut.enabled = true;
-            lut.fileName = std::string(TLRENDER_SAMPLE_DATA) + "/LUT_SRGB_256.lut";
-            DisplayOptions corrections;
-            corrections.color.enabled = true;
-            corrections.color.add = ftk::V3F(.02F, 0.F, -.01F);
-            corrections.color.contrast = ftk::V3F(1.2F, 1.2F, 1.2F);
-            corrections.color.saturation = ftk::V3F(1.3F, 1.3F, 1.3F);
-            corrections.color.hue = 10.F;
-            corrections.levels.enabled = true;
-            corrections.levels.inLow = .05F;
-            corrections.levels.inHigh = .9F;
-            corrections.levels.gamma = 1.3F;
-            corrections.exposure.enabled = true;
-            corrections.exposure.exposure = .5F;
-            corrections.softClip.enabled = true;
-            corrections.softClip.value = .2F;
-            DisplayOptions channels;
-            channels.negative = true;
-            channels.channels = ftk::ChannelDisplay::Red;
-
-            struct Case
-            {
-                std::string name;
-                OCIOOptions ocio;
-                LUTOptions lut;
-                DisplayOptions display;
-                //! The difference allowed, before the part that grows with
-                //! the value.
-                float tolerance = .002F;
-            };
-            std::vector<Case> cases;
-            cases.push_back({ "nothing", OCIOOptions(), LUTOptions(), DisplayOptions() });
-            cases.push_back({ "corrections", OCIOOptions(), LUTOptions(), corrections });
-            cases.push_back({ "negative and channels", OCIOOptions(), LUTOptions(), channels });
-            cases.push_back({ "LUT", OCIOOptions(), lut, DisplayOptions() });
-            lut.order = LUTOrder::PreConfig;
-            cases.push_back({ "OCIO", ocio, LUTOptions(), DisplayOptions() });
-            cases.push_back({ "OCIO, LUT before, corrections", ocio, lut, corrections });
-            lut.order = LUTOrder::PostConfig;
-            // A LUT after the configuration magnifies what OCIO's shaders
-            // differ by: this sRGB curve is about 13 times as steep near
-            // black, where the corrections leave some of the ramp, and
-            // OCIO's own difference there, about .0003, comes out near
-            // .004 (.0031 on Intel's GPUs).
-            cases.push_back({ "OCIO, LUT after, corrections", ocio, lut, corrections, .005F });
-
-            for (const auto& c : cases)
+            const timeline_tests::ColorCases colorCases(TLRENDER_SAMPLE_DATA);
+            for (const auto& c : colorCases.cases)
             {
                 try
                 {
                     render->setOCIOOptions(c.ocio);
                     render->setLUTOptions(c.lut);
+                    render->setLook(c.look);
                     const auto out = render->render(
                         { frame },
                         CompareOptions(),
@@ -1128,7 +1080,7 @@ namespace tl
                         ftk::ImageType::RGBA_F32);
 
                     std::vector<float> expected(pixels, pixels + size.w * size.h * 4);
-                    CPUColor(c.ocio, c.lut, c.display).apply(expected.data(), size.w * size.h);
+                    CPUColor(c.ocio, c.lut, c.display, false, c.look).apply(expected.data(), size.w * size.h);
 
                     // The rows come back in the order they went in, unless
                     // the layout says they were turned over. The renderer
@@ -1169,8 +1121,30 @@ namespace tl
                     FTK_CHECK(!threw);
                 }
             }
-            render->setOCIOOptions(OCIOOptions());
-            render->setLUTOptions(LUTOptions());
+
+            // More LUTs than there are textures for: those that fit are
+            // drawn through, whatever there were before.
+            for (const auto& c : colorCases.cases)
+            {
+                if (c.name == "LUT" || c.name == "ACEScct")
+                {
+                    bool threw = false;
+                    try
+                    {
+                        render->setOCIOOptions(c.ocio);
+                        render->setLUTOptions(c.lut);
+                        render->setLook(colorCases.tooMany);
+                        const auto out = render->render({ frame }, CompareOptions(), size);
+                        FTK_CHECK(out);
+                    }
+                    catch (const std::exception& e)
+                    {
+                        _error(e.what());
+                        threw = true;
+                    }
+                    FTK_CHECK(!threw);
+                }
+            }
 #endif // TLRENDER_OCIO
         }
     }

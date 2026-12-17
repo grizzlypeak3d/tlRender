@@ -11,14 +11,13 @@
 #include <tlRender/GPU/Render.h>
 
 #include <tlRender/Timeline/CPUColor.h>
+#include <tlRender/TimelineTest/ColorCases.h>
 
 #include <ftk/GPU/OffscreenBuffer.h>
 #include <ftk/GPU/System.h>
 
 #include <ftk/Core/Context.h>
 #include <ftk/Core/FontSystem.h>
-
-#include <OpenColorIO/OpenColorIO.h>
 
 #include <algorithm>
 #include <cmath>
@@ -27,8 +26,6 @@
 #include <vector>
 
 using namespace tl;
-
-namespace OCIO = OCIO_NAMESPACE;
 
 int main(int, char**)
 {
@@ -73,52 +70,12 @@ int main(int, char**)
         frame.size = size;
         frame.layers.push_back(layer);
 
-        // The cases of tl::gl_test::RenderTest::_cpuColor().
-        auto config = OCIO::Config::CreateFromFile("ocio://default");
-        OCIOOptions ocio;
-        ocio.enabled = true;
-        ocio.config = OCIOConfig::BuiltIn;
-        ocio.input = "ACEScg";
-        ocio.display = config->getDefaultDisplay();
-        ocio.view = config->getDefaultView(ocio.display.c_str());
-        LUTOptions lut;
-        lut.enabled = true;
-        lut.fileName = std::string(TLRENDER_SAMPLE_DATA) + "/LUT_SRGB_256.lut";
-        DisplayOptions corrections;
-        corrections.color.enabled = true;
-        corrections.color.add = ftk::V3F(.02F, 0.F, -.01F);
-        corrections.color.contrast = ftk::V3F(1.2F, 1.2F, 1.2F);
-        corrections.color.saturation = ftk::V3F(1.3F, 1.3F, 1.3F);
-        corrections.color.hue = 10.F;
-        corrections.levels.enabled = true;
-        corrections.levels.inLow = .05F;
-        corrections.levels.inHigh = .9F;
-        corrections.levels.gamma = 1.3F;
-        corrections.exposure.enabled = true;
-        corrections.exposure.exposure = .5F;
-        corrections.softClip.enabled = true;
-        corrections.softClip.value = .2F;
-        DisplayOptions channels;
-        channels.negative = true;
-        channels.channels = ftk::ChannelDisplay::Red;
-
-        struct Case
-        {
-            std::string name;
-            OCIOOptions ocio;
-            LUTOptions lut;
-            DisplayOptions display;
-        };
-        std::vector<Case> cases;
-        cases.push_back({ "nothing", OCIOOptions(), LUTOptions(), DisplayOptions() });
-        cases.push_back({ "corrections", OCIOOptions(), LUTOptions(), corrections });
-        cases.push_back({ "negative and channels", OCIOOptions(), LUTOptions(), channels });
-        cases.push_back({ "LUT", OCIOOptions(), lut, DisplayOptions() });
-        cases.push_back({ "OCIO", ocio, LUTOptions(), DisplayOptions() });
-        lut.order = LUTOrder::PreConfig;
-        cases.push_back({ "OCIO, LUT before, corrections", ocio, lut, corrections });
-        lut.order = LUTOrder::PostConfig;
-        cases.push_back({ "OCIO, LUT after, corrections", ocio, lut, corrections });
+        const timeline_tests::ColorCases colorCases(TLRENDER_SAMPLE_DATA);
+        std::vector<timeline_tests::ColorCase> cases = colorCases.cases;
+        // More LUTs than there are textures for, beside the picture's: the
+        // first that fit are drawn through.
+        const size_t lutsMax = 15;
+        cases.push_back({ "look, too many", {}, {}, colorCases.tooMany, {} });
 
         bool ok = true;
         for (const auto& c : cases)
@@ -129,6 +86,7 @@ int main(int, char**)
             render->begin(size);
             render->setOCIOOptions(c.ocio);
             render->setLUTOptions(c.lut);
+            render->setLook(c.look);
             render->drawVideo(
                 { frame },
                 { ftk::Box2I(0, 0, size.w, size.h) },
@@ -138,7 +96,9 @@ int main(int, char**)
             const auto out = buffer->read();
 
             std::vector<float> expected(pixels, pixels + size.w * size.h * 4);
-            CPUColor(c.ocio, c.lut, c.display).apply(expected.data(), size.w * size.h);
+            std::vector<LookItem> look = c.look;
+            look.resize(std::min(look.size(), lutsMax));
+            CPUColor(c.ocio, c.lut, c.display, false, look).apply(expected.data(), size.w * size.h);
 
             // As the OpenGL test allows: OCIO's shaders are not its CPU
             // arithmetic to the last bit, so a little more is allowed as the
@@ -158,7 +118,7 @@ int main(int, char**)
                         const float b = expected[(y * size.w + x) * 4 + i];
                         const float d = std::abs(a - b);
                         maxDiff = std::max(maxDiff, d);
-                        if (!(d <= .002F + .002F * std::abs(b)))
+                        if (!(d <= c.tolerance + .002F * std::abs(b)))
                         {
                             caseOK = false;
                         }

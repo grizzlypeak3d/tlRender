@@ -99,6 +99,7 @@ namespace tl
                 const std::string&,
                 const ftk::ImageTags&)> ocioInputResolver;
             std::shared_ptr<ftk::Observable<LUTOptions> > lutOptions;
+            std::shared_ptr<ftk::ObservableList<LookItem> > look;
             std::shared_ptr<ftk::ObservableList<ftk::ImageOptions> > imageOptions;
             std::shared_ptr<ftk::ObservableList<DisplayOptions> > displayOptions;
             std::shared_ptr<ftk::Observable<BackgroundOptions> > bgOptions;
@@ -213,6 +214,7 @@ namespace tl
             p.compareOptions = ftk::Observable<CompareOptions>::create();
             p.ocioOptions = ftk::Observable<OCIOOptions>::create();
             p.lutOptions = ftk::Observable<LUTOptions>::create();
+            p.look = ftk::ObservableList<LookItem>::create();
             p.imageOptions = ftk::ObservableList<ftk::ImageOptions>::create();
             p.displayOptions = ftk::ObservableList<DisplayOptions>::create();
             p.bgOptions = ftk::Observable<BackgroundOptions>::create();
@@ -337,6 +339,26 @@ namespace tl
         {
             FTK_P();
             if (p.lutOptions->setIfChanged(value))
+            {
+                p.doRender = true;
+                setDrawUpdate();
+            }
+        }
+
+        const std::vector<LookItem>& Viewport::getLook() const
+        {
+            return _p->look->get();
+        }
+
+        std::shared_ptr<ftk::IObservableList<LookItem> > Viewport::observeLook() const
+        {
+            return _p->look;
+        }
+
+        void Viewport::setLook(const std::vector<LookItem>& value)
+        {
+            FTK_P();
+            if (p.look->setIfChanged(value))
             {
                 p.doRender = true;
                 setDrawUpdate();
@@ -1388,6 +1410,7 @@ namespace tl
                         render->setOCIOOptions(p.ocioOptions->get());
                         render->setOCIOInputResolver(p.ocioInputResolver);
                         render->setLUTOptions(p.lutOptions->get());
+                        render->setLook(p.look->get());
                         render->setTransform(pm * vm);
                         render->drawVideo(
                             p.videoFrame,
@@ -1703,6 +1726,7 @@ namespace tl
                         render->setOCIOOptions(p.ocioOptions->get());
                         render->setOCIOInputResolver(p.ocioInputResolver);
                         render->setLUTOptions(p.lutOptions->get());
+                        render->setLook(p.look->get());
                         render->setTransform(pm * vm);
                         render->drawVideo(
                             p.videoFrame,

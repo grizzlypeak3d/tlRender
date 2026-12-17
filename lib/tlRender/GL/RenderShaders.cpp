@@ -64,36 +64,31 @@ namespace tl
                 "}\n";
         }
 
-        std::string toLinearFragmentSource(
-            const std::string& toLinearDef,
-            const std::string& toLinear)
+        std::string layerFragmentSource(
+            const std::string& layerDef,
+            const std::string& layer)
         {
-            return ftk::Format(
+            return
                 "\n"
                 "in vec2 fTexture;\n"
                 "out vec4 outColor;\n"
                 "\n"
                 "uniform sampler2D textureSampler;\n"
-                "\n"
-                "{0}\n"
-                "\n"
+                "uniform int       negative;\n"
+                "\n" +
+                layerDef + "\n" +
                 "void main()\n"
                 "{\n"
-                "    outColor = texture(textureSampler, fTexture);\n"
-                "    {1}\n"
-                "}\n").
-                arg(toLinearDef).
-                arg(toLinear);
+                "    outColor = texture(textureSampler, fTexture);\n" +
+                getLayerShaderBody("", layer) +
+                "}\n";
         }
 
         std::string displayFragmentSource(
-            const std::string& toLinearDef,
-            const std::string& toLinear,
             const std::string& ocioDef,
             const std::string& ocio,
             const std::string& lutDef,
-            const std::string& lut,
-            LUTOrder lutOrder)
+            const std::string& lut)
         {
             DisplayShaderInputs inputs;
             inputs.texture = "textureSampler";
@@ -109,7 +104,6 @@ namespace tl
                 // GLSL lets a uniform hide it, OpenGL ES does not.
                 "uniform vec2      sourceSize;\n"
                 "uniform int       channels;\n"
-                "uniform int       negative;\n"
                 "uniform int       mirrorX;\n"
                 "uniform int       mirrorY;\n"
                 "uniform int       colorEnabled;\n"
@@ -126,12 +120,11 @@ namespace tl
                 "uniform float     softClip;\n"
                 "\n" +
                 getColorShaderFunctions(ShaderLanguage::GLSL) + "\n" +
-                toLinearDef + "\n" +
                 ocioDef + "\n" +
                 lutDef + "\n" +
                 "void main()\n"
                 "{\n" +
-                getDisplayShaderBody(inputs, getColorStageCalls(lutOrder, lut, toLinear, ocio)) +
+                getDisplayShaderBody(inputs, { ocio, lut }) +
                 "}\n";
         }
 

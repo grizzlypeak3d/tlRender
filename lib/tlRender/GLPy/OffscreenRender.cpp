@@ -47,6 +47,13 @@ namespace tl
                     "setLUTOptions",
                     &gl::OffscreenRender::setLUTOptions,
                     nb::arg("options"))
+                .def(
+                    "setLook",
+                    &gl::OffscreenRender::setLook,
+                    nb::arg("look"),
+                    "Set the look: LUT and CDL files applied in order to the "
+                    "picture as it comes in, ahead of its input color space's "
+                    "conversion.")
                 .def_prop_rw(
                     "cacheByteCount",
                     &gl::OffscreenRender::getCacheByteCount,

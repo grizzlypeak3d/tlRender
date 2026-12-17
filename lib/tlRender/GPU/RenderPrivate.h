@@ -51,11 +51,9 @@ namespace tl
 
         ftk::gpu::ShaderSource textureFragmentSource();
         ftk::gpu::ShaderSource displayFragmentSource(
-            const ShaderStage& toLinear,
             const ShaderStage& ocio,
-            const ShaderStage& lut,
-            LUTOrder);
-        ftk::gpu::ShaderSource toLinearFragmentSource(const ShaderStage& toLinear);
+            const ShaderStage& lut);
+        ftk::gpu::ShaderSource layerFragmentSource(const ShaderStage&);
         ftk::gpu::ShaderSource dissolveFragmentSource();
         ftk::gpu::ShaderSource clippingWarningFragmentSource();
         ftk::gpu::ShaderSource butterflyFragmentSource();
@@ -73,6 +71,13 @@ namespace tl
             float color[4] = { 1.F, 1.F, 1.F, 1.F };
         };
 
+        struct LayerUniforms
+        {
+            //! See tl::getLayerNegative().
+            int32_t negative = 0;
+            int32_t pad[3] = { 0, 0, 0 };
+        };
+
         struct DisplayUniforms
         {
             float colorMatrix[16];
@@ -80,7 +85,6 @@ namespace tl
             float magnifyAxes[2] = { 0.F, 0.F };
             float sourceSize[2] = { 1.F, 1.F };
             int32_t channels = 0;
-            int32_t negative = 0;
             int32_t mirrorX = 0;
             int32_t mirrorY = 0;
             int32_t colorEnabled = 0;
@@ -94,7 +98,7 @@ namespace tl
             float levelsOutLow = 0.F;
             float levelsOutHigh = 1.F;
             int32_t displayP3 = 0;
-            float pad[1] = { 0.F };
+            float pad[2] = { 0.F, 0.F };
         };
 
         struct DissolveUniforms
@@ -172,6 +176,12 @@ namespace tl
             //! to compile it and a second to draw with it, where OpenGL ES
             //! there, which keeps such an array as a uniform, took none.
             std::vector<OCIOArray> arrays;
+            //! The name of a layer's shader, which is its source: LUTs of
+            //! one size differ only in their textures, so that going from
+            //! one to the next compiles nothing.
+            std::string shaderName;
+            //! The textures as a layer's shader is given them.
+            std::vector<ftk::gpu::TextureBinding> bindings;
         };
 
         struct OCIOData
@@ -179,15 +189,10 @@ namespace tl
             OCIO::ConstConfigRcPtr config;
             OCIO::DisplayViewTransformRcPtr transform;
             OCIO::LegacyViewingPipelineRcPtr lvp;
-            OCIOStage toLinear;
+            //! Whether the layers are converted to scene linear, where the
+            //! display starts from; see tl::OCIOProcessors.
+            bool sceneLinear = false;
             OCIOStage display;
-        };
-
-        struct OCIOLUTData
-        {
-            OCIO::ConstConfigRcPtr config;
-            OCIO::FileTransformRcPtr transform;
-            OCIOStage stage;
         };
 #endif // TLRENDER_OCIO
 
@@ -198,6 +203,9 @@ namespace tl
 
             OCIOOptions ocioOptions;
             LUTOptions lutOptions;
+            std::vector<LookItem> look;
+            //! The files applied to a layer, from the two above.
+            std::vector<LookItem> layerFiles;
             //! Drawing for a window, which holds extended sRGB; see
             //! Render::setWindow().
             bool window = false;
@@ -210,11 +218,17 @@ namespace tl
             OCIOCache<OCIOData> ocio;
             // What _displayShader() most recently bound, for the textures.
             std::shared_ptr<OCIOData> ocioDataBound;
-            std::unique_ptr<OCIOLUTData> lutData;
+            // The LUT applied after the display transform.
+            std::unique_ptr<OCIOStage> lut;
+            // What is built for a layer as it comes in -- its files and
+            // input conversion -- for the last few options, inputs and
+            // files, the most recent first. One that cannot be built is
+            // null, and is not tried again.
+            std::list<std::pair<std::string, std::shared_ptr<OCIOStage> > > layers;
 #endif // TLRENDER_OCIO
 
-            // The display and to-linear shaders that have been given to
-            // the base renderer, by name, each with the textures its color
+            // The display and layer shaders that have been given to the
+            // base renderer, by name, each with the textures its color
             // management samples: what is bound after the picture.
             std::map<std::string, std::vector<ftk::gpu::TextureBinding> > displayShaders;
             std::map<std::string, std::shared_ptr<ftk::gpu::OffscreenBuffer> > buffers;

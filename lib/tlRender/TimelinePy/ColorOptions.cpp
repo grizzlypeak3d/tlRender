@@ -65,6 +65,17 @@ namespace tl
 
             ftk::python::observable<LUTOptions>(m, "LUTOptions");
 
+            nb::class_<LookItem>(m, "LookItem")
+                .def(nb::init())
+                .def_rw("enabled", &LookItem::enabled)
+                .def_rw("fileName", &LookItem::fileName)
+                .def_rw("direction", &LookItem::direction)
+                .def_rw("colorSpace", &LookItem::colorSpace)
+                .def(nanobind::self == nanobind::self)
+                .def(nanobind::self != nanobind::self);
+
+            ftk::python::observableList<LookItem>(m, "LookItem");
+
             m.def("getLUTFormatNames", &getLUTFormatNames);
             m.def("getLUTFormatExts", &getLUTFormatExts);
 
@@ -82,6 +93,13 @@ namespace tl
                     to_json(json, value);
                     return json.dump();
                 });
+            m.def("to_json",
+                [](const LookItem& value)
+                {
+                    nlohmann::json json;
+                    to_json(json, value);
+                    return json.dump();
+                });
 
             m.def("from_json",
                 [](const std::string& value, OCIOOptions& out)
@@ -90,6 +108,11 @@ namespace tl
                 });
             m.def("from_json",
                 [](const std::string& value, LUTOptions& out)
+                {
+                    from_json(nlohmann::json().parse(value), out);
+                });
+            m.def("from_json",
+                [](const std::string& value, LookItem& out)
                 {
                     from_json(nlohmann::json().parse(value), out);
                 });

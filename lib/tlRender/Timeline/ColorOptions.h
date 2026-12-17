@@ -114,6 +114,25 @@ namespace tl
         bool operator == (const LUTOptions&) const = default;
     };
 
+    //! One file of a look: a LUT, or a CDL. A look is a list of them,
+    //! applied in order to the picture as it comes in, ahead of the color
+    //! corrections and the display; see IRender::setLook().
+    struct TL_TIMELINE_API_TYPE LookItem
+    {
+        //! Whether the file is applied.
+        bool         enabled   = true;
+        //! The file, in any of the formats getLUTFormatNames() lists.
+        std::string  fileName;
+        //! The direction the file is applied in.
+        LUTDirection direction = LUTDirection::First;
+        //! The color space the file is applied in, by name in the
+        //! OpenColorIO configuration; empty for the picture's own. Nothing
+        //! without color management.
+        std::string  colorSpace;
+
+        bool operator == (const LookItem&) const = default;
+    };
+
     //! Get the list of LUT format names.
     TL_TIMELINE_API std::vector<std::string> getLUTFormatNames();
 
@@ -142,9 +161,11 @@ namespace tl
 
     TL_TIMELINE_API void to_json(nlohmann::json&, const OCIOOptions&);
     TL_TIMELINE_API void to_json(nlohmann::json&, const LUTOptions&);
+    TL_TIMELINE_API void to_json(nlohmann::json&, const LookItem&);
 
     TL_TIMELINE_API void from_json(const nlohmann::json&, OCIOOptions&);
     TL_TIMELINE_API void from_json(const nlohmann::json&, LUTOptions&);
+    TL_TIMELINE_API void from_json(const nlohmann::json&, LookItem&);
 
     ///@}
 }

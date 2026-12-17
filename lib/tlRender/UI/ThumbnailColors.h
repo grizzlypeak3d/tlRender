@@ -10,6 +10,7 @@
 #include <ftk/Core/Image.h>
 
 #include <functional>
+#include <vector>
 
 namespace tl
 {
@@ -36,6 +37,9 @@ namespace tl
 
             //! Set the LUT options.
             TL_UI_API void setLUTOptions(const LUTOptions&);
+
+            //! Set the look, as IRender::setLook().
+            TL_UI_API void setLook(const std::vector<LookItem>&);
 
             //! Set a resolver for each thumbnail's input color space, as
             //! IRender::setOCIOInputResolver(): given the path of the media

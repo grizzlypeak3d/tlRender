@@ -30,17 +30,14 @@ namespace tl
         std::string vertexSource();
         std::string meshFragmentSource();
         std::string textureFragmentSource();
-        std::string toLinearFragmentSource(
-            const std::string& toLinearDef,
-            const std::string& toLinear);
+        std::string layerFragmentSource(
+            const std::string& layerDef,
+            const std::string& layer);
         std::string displayFragmentSource(
-            const std::string& toLinearDef,
-            const std::string& toLinear,
             const std::string& ocioDef,
             const std::string& ocio,
             const std::string& lutDef,
-            const std::string& lut,
-            LUTOrder);
+            const std::string& lut);
         std::string dissolveFragmentSource();
         std::string clippingWarningFragmentSource();
         std::string displayP3FragmentSource();
@@ -72,6 +69,10 @@ namespace tl
             OCIO::ConstGPUProcessorRcPtr gpuProcessor;
             OCIO::GpuShaderDescRcPtr shaderDesc;
             std::vector<OCIOTexture> textures;
+            //! The name of a layer's shader, which is its source: LUTs of
+            //! one size differ only in their textures, so that going from
+            //! one to the next compiles nothing.
+            std::string shaderName;
         };
 
         struct OCIOData
@@ -79,25 +80,10 @@ namespace tl
             OCIO::ConstConfigRcPtr config;
             OCIO::DisplayViewTransformRcPtr transform;
             OCIO::LegacyViewingPipelineRcPtr lvp;
-            // The transform is split around the color corrections when the
-            // configuration names a scene_linear role, so the corrections
-            // apply to linear values rather than to whatever the file's
-            // color space is. Without the role, toLinear is empty and the
-            // display stage carries the whole transform from the input.
-            OCIOStage toLinear;
+            // Whether the layers are converted to scene linear, where the
+            // display starts from; see tl::OCIOProcessors.
+            bool sceneLinear = false;
             OCIOStage display;
-        };
-
-        struct OCIOLUTData
-        {
-            ~OCIOLUTData();
-
-            OCIO::ConstConfigRcPtr config;
-            OCIO::FileTransformRcPtr transform;
-            OCIO::ConstProcessorRcPtr processor;
-            OCIO::ConstGPUProcessorRcPtr gpuProcessor;
-            OCIO::GpuShaderDescRcPtr shaderDesc;
-            std::vector<OCIOTexture> textures;
         };
 #endif // TLRENDER_OCIO
 
@@ -107,6 +93,9 @@ namespace tl
 
             OCIOOptions ocioOptions;
             LUTOptions lutOptions;
+            std::vector<LookItem> look;
+            // The files applied to a layer, from the two above.
+            std::vector<LookItem> layerFiles;
             bool videoCache = false;
             bool videoReuse = false;
 
@@ -116,9 +105,15 @@ namespace tl
             OCIOCache<OCIOData> ocio;
             // What _displayShader() most recently bound, for the textures.
             std::shared_ptr<OCIOData> ocioDataBound;
-            // What _toLinearShader() most recently bound, for the textures.
-            std::shared_ptr<OCIOData> ocioToLinearBound;
-            std::unique_ptr<OCIOLUTData> lutData;
+            // What _layerShader() most recently bound, for the textures.
+            std::shared_ptr<OCIOStage> layerBound;
+            // The LUT applied after the display transform.
+            std::unique_ptr<OCIOStage> lut;
+            // What is built for a layer as it comes in -- its files and
+            // input conversion -- for the last few options, inputs and
+            // files, the most recent first. One that cannot be built is
+            // null, and is not tried again.
+            std::list<std::pair<std::string, std::shared_ptr<OCIOStage> > > layers;
 #endif // TLRENDER_OCIO
 
             std::map<std::string, std::shared_ptr<ftk::gl::Shader> > shaders;

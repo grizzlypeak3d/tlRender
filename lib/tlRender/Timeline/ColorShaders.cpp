@@ -270,9 +270,26 @@ namespace tl
         return out;
     }
 
+    std::string getLayerShaderBody(
+        const std::string& uniforms,
+        const std::string& call)
+    {
+        return
+            "    if (" + uniforms + "negative != 0)\n"
+            "    {\n"
+            "        outColor.rgb = (2 == " + uniforms + "negative ? outColor.a : 1.0) - outColor.rgb;\n"
+            "    }\n"
+            "    " + call + "\n";
+    }
+
+    int getLayerNegative(bool negative, ftk::AlphaBlend alphaBlend)
+    {
+        return negative ? (ftk::AlphaBlend::Premultiplied == alphaBlend ? 2 : 1) : 0;
+    }
+
     std::string getDisplayShaderBody(
         const DisplayShaderInputs& inputs,
-        const ColorStageCalls& calls)
+        const std::vector<std::string>& calls)
     {
         const std::string& u = inputs.uniforms;
         std::string out =
@@ -289,15 +306,6 @@ namespace tl
             "    outColor = max(" + u + "magnifyAxes.x, " + u + "magnifyAxes.y) > 0.5 ?\n"
             "        sampleMitchell(" + inputs.texture + ", t, " + u + "sourceSize, " + u + "magnifyAxes) :\n"
             "        sampleTexture(" + inputs.texture + ", t);\n"
-            "\n"
-            "    if (" + u + "negative != 0)\n"
-            "    {\n"
-            "        outColor.rgb = vec3(1.0) - outColor.rgb;\n"
-            "    }\n"
-            "\n"
-            // To linear, so the color transformations operate on linear
-            // values; see getColorStages().
-            "    " + calls.before + "\n"
             "\n"
             "    if (" + u + "colorEnabled != 0)\n"
             "    {\n"
@@ -321,10 +329,14 @@ namespace tl
             "    {\n"
             "        outColor = applySoftClip(outColor, " + u + "softClip);\n"
             "    }\n"
-            "\n"
-            // The color management.
-            "    " + calls.after + "\n"
             "\n";
+        for (const auto& call : calls)
+        {
+            if (!call.empty())
+            {
+                out += "    " + call + "\n";
+            }
+        }
         if (inputs.displayP3)
         {
             out +=
