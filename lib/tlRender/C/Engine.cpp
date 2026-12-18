@@ -185,6 +185,8 @@ namespace
         ftk::Path path;
         tl::IOOptions options;
         int height = 0;
+        //! The frame, in the track's time.
+        OTIO_NS::RationalTime time;
         OTIO_NS::TimeRange timeRange;
         OTIO_NS::TimeRange trimmedRange;
         OTIO_NS::TimeRange availableRange;
@@ -1500,7 +1502,7 @@ namespace
                             request.path,
                             request.height,
                             tl::toVideoMediaTime(
-                                request.timeRange.start_time(),
+                                request.time,
                                 request.timeRange,
                                 trimmed,
                                 info.videoTime->duration().rate()),
@@ -1540,7 +1542,7 @@ namespace
 }
 
 unsigned long long tl_player_request_track_thumbnail(
-    tl_player* player, int videoTrack, int clip, int height)
+    tl_player* player, int videoTrack, int clip, double seconds, int height)
 {
     if (!player || videoTrack < 0 || clip < 0 || height <= 0)
         return 0;
@@ -1579,6 +1581,12 @@ unsigned long long tl_player_request_track_thumbnail(
     request.options["USD/CameraName"] = otioClip->name();
     request.height = height;
     request.timeRange = *timeRange;
+    const double rate = timeRange->duration().rate();
+    request.time = std::max(
+        timeRange->start_time(),
+        std::min(
+            OTIO_NS::RationalTime(std::floor(seconds * rate), rate),
+            timeRange->end_time_inclusive()));
     OTIO_NS::ErrorStatus error;
     request.trimmedRange = otioClip->trimmed_range(&error);
     request.availableRange = otioClip->available_range(&error);
