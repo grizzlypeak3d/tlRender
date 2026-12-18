@@ -234,6 +234,13 @@ TL_C_API unsigned long long tl_player_request_thumbnail(
 TL_C_API int tl_player_get_thumbnail(
     tl_player*, unsigned long long id, tl_image*);
 TL_C_API void tl_player_cancel_thumbnail(tl_player*, unsigned long long id);
+//! Ask for a thumbnail of one video track's clip alone: the track by its
+//! index of its kind, the clip by its index on the track, as
+//! tl_player_get_track_clip() counts them. The clip's first frame, from
+//! its own media, whether a higher track covers it or not. Collected and
+//! cancelled as the timeline's are.
+TL_C_API unsigned long long tl_player_request_track_thumbnail(
+    tl_player*, int videoTrack, int clip, int height);
 
 //! A timeline opened for what is in it alone: no player, no cache. Unlike
 //! the rest of this interface it can be used from any thread, one timeline

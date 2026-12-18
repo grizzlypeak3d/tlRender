@@ -16,6 +16,7 @@
 #include <tlRender/Timeline/OTIOVersion.h>
 #include <tlRender/Timeline/Player.h>
 #include <tlRender/Timeline/Timeline.h>
+#include <tlRender/Timeline/Util.h>
 #include <tlRender/UI/Init.h>
 #include <tlRender/UI/ItemOptions.h>
 #include <tlRender/UI/ThumbnailSystem.h>
@@ -70,6 +71,7 @@
 #include <cstdio>
 #include <list>
 #include <mutex>
+#include <optional>
 #include <thread>
 #include <cstdlib>
 #include <cstring>
@@ -171,6 +173,26 @@ namespace
     {
         tl_track track = {};
         std::vector<tl_clip> clips;
+        //! The clips in the timeline, as many.
+        std::vector<OTIO_NS::SerializableObject::Retainer<OTIO_NS::Item> > items;
+    };
+
+    //! A thumbnail of a track's clip, from its own media: the media is
+    //! asked about first, since the frame the clip starts on is counted
+    //! in the media's time.
+    struct TrackThumbnail
+    {
+        ftk::Path path;
+        tl::IOOptions options;
+        int height = 0;
+        OTIO_NS::TimeRange timeRange;
+        OTIO_NS::TimeRange trimmedRange;
+        OTIO_NS::TimeRange availableRange;
+        std::optional<OTIO_NS::RationalTime> sequenceOffset;
+        tl::ui::InfoRequest info;
+        //! Asked for once the media is known.
+        bool requested = false;
+        tl::ui::ThumbnailRequest thumbnail;
     };
 }
 
@@ -187,6 +209,10 @@ struct tl_player
     std::vector<Track> tracks;
     std::vector<tl_marker> markers;
     std::map<unsigned long long, std::future<std::shared_ptr<ftk::Image> > > thumbnails;
+    //! The thumbnails of tracks' clips, numbered apart from the thumbnail
+    //! system's requests.
+    std::map<unsigned long long, TrackThumbnail> trackThumbnails;
+    unsigned long long trackThumbnailId = 0;
 
     // The waveforms: read one at a time on a thread of their own.
     std::mutex waveformMutex;
@@ -214,7 +240,7 @@ struct tl_player
             waveformThread.join();
         }
         // The thumbnails not yet made are not wanted.
-        if (!thumbnails.empty() && engine && engine->context)
+        if ((!thumbnails.empty() || !trackThumbnails.empty()) && engine && engine->context)
         {
             if (auto system = engine->context->getSystem<tl::ui::ThumbnailSystem>())
             {
@@ -222,6 +248,14 @@ struct tl_player
                 for (const auto& i : thumbnails)
                 {
                     ids.push_back(i.first);
+                }
+                for (const auto& i : trackThumbnails)
+                {
+                    ids.push_back(i.second.info.id);
+                    if (i.second.requested)
+                    {
+                        ids.push_back(i.second.thumbnail.id);
+                    }
                 }
                 system->cancelRequests(ids);
             }
@@ -1066,6 +1100,7 @@ namespace
                 if (!range.has_value())
                     continue;
                 const tl_clip out = makeClip(item.value, trackIndex, *range);
+                listed.items.push_back(item);
                 if (copy && i < copyChildren.size())
                 {
                     if (auto copyItem = dynamic_cast<OTIO_NS::Item*>(copyChildren[i].value))
@@ -1104,6 +1139,7 @@ namespace
                     if (!range.has_value())
                         continue;
                     listed.clips.push_back(makeClip(item.value, audioIndex, *range));
+                    listed.items.push_back(item);
                 }
                 trackList->push_back(std::move(listed));
                 ++audioIndex;
@@ -1416,10 +1452,153 @@ unsigned long long tl_player_request_thumbnail(tl_player* player, double seconds
     return id;
 }
 
+namespace
+{
+    //! The thumbnail system's numbers count up from one; these count up
+    //! from here, so one number says which kind of request it is.
+    const unsigned long long trackThumbnailIds = 1ULL << 62;
+
+    //! A track's clip's thumbnail: one, zero or minus one, as
+    //! tl_player_get_thumbnail() says.
+    int getTrackThumbnail(tl_player* player, unsigned long long id, tl_image* out)
+    {
+        const auto i = player->trackThumbnails.find(id);
+        if (i == player->trackThumbnails.end())
+            return -1;
+        auto& request = i->second;
+        auto system = player->engine->context->getSystem<tl::ui::ThumbnailSystem>();
+        std::shared_ptr<ftk::Image> image;
+        bool done = !system;
+        try
+        {
+            if (!done && !request.requested)
+            {
+                if (!request.info.future.valid())
+                {
+                    done = true;
+                }
+                else if (request.info.future.wait_for(std::chrono::seconds(0)) ==
+                    std::future_status::ready)
+                {
+                    const tl::IOInfo info = request.info.future.get();
+                    if (info.video.empty() || !info.videoTime.has_value())
+                    {
+                        done = true;
+                    }
+                    else
+                    {
+                        // As the timeline reads it, so the thumbnail is
+                        // the frame played.
+                        const OTIO_NS::TimeRange trimmed = tl::getMediaTrimmedRange(
+                            request.trimmedRange,
+                            request.availableRange,
+                            request.sequenceOffset,
+                            info.videoTime,
+                            player->timeline->getOptions().compat);
+                        request.thumbnail = system->getThumbnail(
+                            player->timeline->getPath(),
+                            request.path,
+                            request.height,
+                            tl::toVideoMediaTime(
+                                request.timeRange.start_time(),
+                                request.timeRange,
+                                trimmed,
+                                info.videoTime->duration().rate()),
+                            request.options,
+                            tl::ui::ThumbnailType::Timeline,
+                            player->timeline->getAudioPath());
+                        request.requested = true;
+                    }
+                }
+            }
+            if (!done && request.requested)
+            {
+                if (!request.thumbnail.future.valid())
+                {
+                    done = true;
+                }
+                else if (request.thumbnail.future.wait_for(std::chrono::seconds(0)) ==
+                    std::future_status::ready)
+                {
+                    image = request.thumbnail.future.get();
+                    done = true;
+                }
+            }
+        }
+        catch (const std::exception&)
+        {
+            done = true;
+        }
+        if (!done)
+            return 0;
+        player->trackThumbnails.erase(i);
+        if (!copyImage(image, out))
+            return -1;
+        colorThumbnail(player->engine, image, out);
+        return 1;
+    }
+}
+
+unsigned long long tl_player_request_track_thumbnail(
+    tl_player* player, int videoTrack, int clip, int height)
+{
+    if (!player || videoTrack < 0 || clip < 0 || height <= 0)
+        return 0;
+    auto thumbnails = player->engine->context->getSystem<tl::ui::ThumbnailSystem>();
+    if (!thumbnails)
+        return 0;
+    readClips(player);
+    // The video tracks are the first of the tracks.
+    if (videoTrack >= static_cast<int>(player->tracks.size()))
+        return 0;
+    const Track& track = player->tracks[videoTrack];
+    if (track.track.kind != TL_TRACK_VIDEO || clip >= static_cast<int>(track.items.size()))
+        return 0;
+    const auto otioClip = dynamic_cast<const OTIO_NS::Clip*>(track.items[clip].value);
+    if (!otioClip)
+        return 0;
+    const auto timeRange = otioClip->trimmed_range_in_parent();
+    if (!timeRange.has_value())
+        return 0;
+
+    // Through the timeline, so that the picture follows the media
+    // reference key, as the picture played does.
+    const auto mediaReference = player->timeline->getMediaReference(otioClip);
+    if (!mediaReference)
+        return 0;
+    const auto& timelinePath = player->timeline->getPath();
+    const auto& options = player->timeline->getOptions();
+    TrackThumbnail request;
+    request.path = tl::getPath(
+        mediaReference,
+        timelinePath.getProtocol() + timelinePath.getDir(),
+        options.pathOptions);
+    if (request.path.isEmpty())
+        return 0;
+    request.options = options.ioOptions;
+    request.options["USD/CameraName"] = otioClip->name();
+    request.height = height;
+    request.timeRange = *timeRange;
+    OTIO_NS::ErrorStatus error;
+    request.trimmedRange = otioClip->trimmed_range(&error);
+    request.availableRange = otioClip->available_range(&error);
+    request.sequenceOffset = tl::getSequenceOffset(mediaReference);
+    request.info = thumbnails->getInfo(
+        timelinePath,
+        request.path,
+        request.options,
+        player->timeline->getAudioPath());
+    const unsigned long long id = trackThumbnailIds + (++player->trackThumbnailId);
+    player->trackThumbnails[id] = std::move(request);
+    return id;
+}
+
 int tl_player_get_thumbnail(tl_player* player, unsigned long long id, tl_image* out)
 {
     if (!player || !out)
         return -1;
+    if (id >= trackThumbnailIds)
+        return getTrackThumbnail(player, id, out);
     const auto i = player->thumbnails.find(id);
     if (i == player->thumbnails.end())
         return -1;
@@ -1448,6 +1627,23 @@ void tl_player_cancel_thumbnail(tl_player* player, unsigned long long id)
 {
     if (!player)
         return;
+    if (id >= trackThumbnailIds)
+    {
+        const auto i = player->trackThumbnails.find(id);
+        if (i == player->trackThumbnails.end())
+            return;
+        std::vector<uint64_t> ids = { i->second.info.id };
+        if (i->second.requested)
+        {
+            ids.push_back(i->second.thumbnail.id);
+        }
+        player->trackThumbnails.erase(i);
+        if (auto thumbnails = player->engine->context->getSystem<tl::ui::ThumbnailSystem>())
+        {
+            thumbnails->cancelRequests(ids);
+        }
+        return;
+    }
     const auto i = player->thumbnails.find(id);
     if (i == player->thumbnails.end())
         return;

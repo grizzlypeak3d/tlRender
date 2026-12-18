@@ -245,6 +245,40 @@ static void players(tl_engine* engine)
     {
         CHECK(tl_player_get_video_track_count(player) == 2);
         CHECK(tl_player_get_clip_count(player) == 3);
+
+        /* A track's clip's picture, from its own media: the lower
+           track's too, where the higher one covers it. Not a track or a
+           clip that is not there, nor an audio track's. */
+        CHECK(tl_player_request_track_thumbnail(NULL, 0, 0, 32) == 0);
+        CHECK(tl_player_request_track_thumbnail(player, -1, 0, 32) == 0);
+        CHECK(tl_player_request_track_thumbnail(player, 0, 1, 32) == 0);
+        CHECK(tl_player_request_track_thumbnail(player, 0, 0, 0) == 0);
+        CHECK(tl_player_request_track_thumbnail(player, 99, 0, 32) == 0);
+        for (int t = 0; t < 2; ++t)
+        {
+            unsigned long long id = tl_player_request_track_thumbnail(player, t, 0, 32);
+            CHECK(id != 0);
+            tl_image image;
+            memset(&image, 0, sizeof(image));
+            int ready = 0;
+            WAIT(engine, (ready = tl_player_get_thumbnail(player, id, &image)) != 0);
+            CHECK_MOVIE(ready == 1);
+            if (1 == ready)
+            {
+                CHECK(image.height == 32);
+                CHECK(image.width > 0);
+                tl_image_free(&image);
+            }
+            /* Done with: asked for again it is not there. */
+            CHECK(tl_player_get_thumbnail(player, id, &image) == -1);
+        }
+        {
+            unsigned long long id = tl_player_request_track_thumbnail(player, 1, 0, 32);
+            CHECK(id != 0);
+            tl_image image;
+            tl_player_cancel_thumbnail(player, id);
+            CHECK(tl_player_get_thumbnail(player, id, &image) == -1);
+        }
         CHECK(tl_player_get_clip(player, 0, &clip) == 1);
         CHECK(strcmp(clip.name, "Dinky_2015-06-11") == 0);
         CHECK(clip.track == 0);
