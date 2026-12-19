@@ -441,6 +441,60 @@ typedef struct tl_sample
 TL_C_API int tl_view_sample(
     tl_view*, float x, float y, float zoom, int size, uint8_t* rgba, tl_sample*);
 
+//! The scopes; see tl::Scope.
+typedef enum tl_scope
+{
+    TL_SCOPE_WAVEFORM,
+    TL_SCOPE_RGB_WAVEFORM,
+    TL_SCOPE_RGB_PARADE,
+    TL_SCOPE_VECTORSCOPE,
+    TL_SCOPE_HISTOGRAM
+} tl_scope;
+
+//! A scope of the view's picture: all of it, whatever part is in view, as
+//! the display has it -- after the color options and the display
+//! transform, before what the window makes of it -- and without the
+//! background or what is drawn over it. Drawn w by h pixels into rgba,
+//! eight bits a channel with the top row first, w * h * 4 bytes, brighter
+//! where more pixels are; the vectorscope is drawn square, in the middle.
+//! Called once a display refresh while a scope is shown: when the view has
+//! drawn something new the picture is drawn small and asked for from the
+//! GPU, without waiting for it, and the scope is made a refresh or two
+//! later, when it has come. Returns 1 when rgba was drawn into -- there is
+//! another picture, or another scope or size of the same one is asked for
+//! -- and 0 when it was left as it was, or on an error.
+TL_C_API int tl_view_scope(tl_view*, tl_scope, int w, int h, uint8_t* rgba);
+
+//! A line of a scope's graticule, and a label and where it is: from zero
+//! to one across and down the scope, or for the vectorscope the square in
+//! its middle.
+typedef struct tl_scope_line
+{
+    float x0;
+    float y0;
+    float x1;
+    float y1;
+} tl_scope_line;
+typedef struct tl_scope_label
+{
+    float x;
+    float y;
+    char text[16];
+} tl_scope_label;
+
+//! What is drawn over a scope to read it by; see tl::getScopeGraticule().
+//! The counts are how many lines and labels there is room for, and are
+//! set to how many there are, of which no more than there was room for
+//! are written. Whether the scope is drawn square is set too. Any of the
+//! pointers may be NULL.
+TL_C_API void tl_scope_get_graticule(
+    tl_scope,
+    tl_scope_line* lines,
+    int* lineCount,
+    tl_scope_label* labels,
+    int* labelCount,
+    int* square);
+
 //! How far writing a bundle has got: minus one now and then while the
 //! media folder is being looked through, then the fraction of the media's
 //! bytes copied, zero to one, when the copying starts and after each

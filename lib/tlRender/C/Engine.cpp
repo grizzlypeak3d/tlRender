@@ -15,6 +15,7 @@
 #include <tlRender/Timeline/Init.h>
 #include <tlRender/Timeline/OTIOVersion.h>
 #include <tlRender/Timeline/Player.h>
+#include <tlRender/Timeline/Scope.h>
 #include <tlRender/Timeline/Timeline.h>
 #include <tlRender/Timeline/Util.h>
 #include <tlRender/UI/Init.h>
@@ -419,6 +420,16 @@ struct tl_view
     std::shared_ptr<ftk::gpu::OffscreenBuffer> buffer;
     //! What tl_view_sample() draws into.
     std::shared_ptr<ftk::gpu::OffscreenBuffer> sampleBuffer;
+    //! What tl_view_scope() draws the picture into, the count of draws it
+    //! last asked for the picture at, whether that picture is still to
+    //! come, the picture as it last came back, and the scope last made of
+    //! it.
+    std::shared_ptr<ftk::gpu::OffscreenBuffer> scopeBuffer;
+    size_t scopeDrawCount = static_cast<size_t>(-1);
+    bool scopeReading = false;
+    std::shared_ptr<ftk::Image> scopePicture;
+    tl_scope scopeKind = TL_SCOPE_WAVEFORM;
+    ftk::Size2I scopeSize;
     tl_player* player = nullptr;
     //! Where the picture goes, in pixels; empty for the whole view, as it
     //! is until set (a default box is one pixel, not empty).
@@ -2712,6 +2723,196 @@ int tl_view_sample(tl_view* view, float x, float y, float zoom, int size, uint8_
         setError(view->engine, e.what());
     }
     return 0;
+}
+
+namespace
+{
+    //! The picture a scope is of: as the desktop's, enough for a scope a
+    //! few hundred pixels across and small to read back.
+    const ftk::Size2I scopePictureSize(512, 288);
+
+    tl::Scope toScope(tl_scope value)
+    {
+        switch (value)
+        {
+        case TL_SCOPE_RGB_WAVEFORM: return tl::Scope::RGBWaveform;
+        case TL_SCOPE_RGB_PARADE: return tl::Scope::RGBParade;
+        case TL_SCOPE_VECTORSCOPE: return tl::Scope::Vectorscope;
+        case TL_SCOPE_HISTOGRAM: return tl::Scope::Histogram;
+        default: break;
+        }
+        return tl::Scope::Waveform;
+    }
+}
+
+int tl_view_scope(tl_view* view, tl_scope scope, int w, int h, uint8_t* rgba)
+{
+    if (!view || !view->render || w <= 0 || h <= 0 || !rgba)
+        return 0;
+    try
+    {
+        // The picture that was asked for, once the GPU has it: read back
+        // as it is, half floats, and widened here, since a read as floats
+        // draws the buffer again into a float one first.
+        bool changed = false;
+        const ftk::Size2I& size = scopePictureSize;
+        if (view->scopeReading && view->scopeBuffer->isReadReady())
+        {
+            const auto image = view->scopeBuffer->readEnd();
+            view->scopeReading = false;
+            const auto& info = image->getInfo();
+            if (info.size == size && ftk::ImageType::RGBA_F16 == info.type)
+            {
+                ftk::ImageInfo pictureInfo(size, ftk::ImageType::RGBA_F32);
+                pictureInfo.layout.mirror = info.layout.mirror;
+                auto picture = ftk::Image::create(pictureInfo);
+                const size_t rowHalves = image->getByteCount() / sizeof(half) / size.h;
+                const size_t rowFloats = picture->getByteCount() / sizeof(float) / size.h;
+                const half* in = reinterpret_cast<const half*>(image->getData());
+                float* out = reinterpret_cast<float*>(picture->getData());
+                for (int y = 0; y < size.h; ++y)
+                {
+                    const half* inRow = in + y * rowHalves;
+                    float* outRow = out + y * rowFloats;
+                    for (int i = 0; i < size.w * 4; ++i)
+                    {
+                        outRow[i] = inRow[i];
+                    }
+                }
+                view->scopePicture = picture;
+                changed = true;
+            }
+        }
+
+        // The picture asked for, when the view has drawn another and the
+        // one asked for before has come: drawn here and read back without
+        // waiting for it, which takes the GPU a frame or two.
+        if (view->scopeDrawCount != view->drawCount && !view->scopeReading)
+        {
+            std::vector<tl::VideoFrame> frames;
+            if (view->player)
+            {
+                frames = view->player->player->observeCurrentVideo()->get();
+            }
+            const tl::CompareOptions& compare = view->compareOptions;
+            const tl::AspectRatioOptions aspect;
+            const auto boxes = tl::getBoxes(compare, aspect, frames);
+            const ftk::Size2I renderSize = tl::getRenderSize(compare, aspect, frames);
+            view->scopeDrawCount = view->drawCount;
+            if (renderSize.isValid())
+            {
+                if (!view->scopeBuffer)
+                {
+                    view->scopeBuffer = ftk::gpu::OffscreenBuffer::create(
+                        view->engine->gpu, size, ftk::gpu::BufferType::RGBA_F16);
+                }
+
+                // The whole picture, scaled to the buffer, and nothing
+                // else: the background's pixels and the guides' would be
+                // measured with it. The display's own values, as
+                // tl_view_sample() reads them.
+                auto base = view->render->getBaseRender();
+                base->setTarget(view->scopeBuffer);
+                view->render->setWindow(false);
+                view->render->begin(size);
+                view->render->setOCIOOptions(view->ocioOptions);
+                view->render->setOCIOInputResolver(view->ocioInputResolver);
+                view->render->setLUTOptions(view->lutOptions);
+                view->render->setTransform(
+                    ftk::ortho(
+                        0.F, static_cast<float>(size.w), static_cast<float>(size.h), 0.F, -1.F, 1.F) *
+                    ftk::scale(ftk::V3F(
+                        size.w / static_cast<float>(renderSize.w),
+                        size.h / static_cast<float>(renderSize.h),
+                        1.F)));
+                view->render->drawVideo(
+                    frames,
+                    boxes,
+                    { view->imageOptions },
+                    { view->displayOptions },
+                    compare,
+                    ftk::ImageType::RGBA_F16);
+                view->render->end();
+                view->render->setWindow(true);
+                view->scopeBuffer->readBegin();
+                view->scopeReading = true;
+            }
+            else if (view->scopePicture)
+            {
+                // Nothing to measure: a scope of nothing.
+                view->scopePicture = ftk::Image::create(ftk::ImageInfo(size, ftk::ImageType::RGBA_F32));
+                view->scopePicture->zero();
+                changed = true;
+            }
+        }
+
+        // The scope, when the picture is another or another scope of it
+        // is asked for.
+        if (!view->scopePicture ||
+            (!changed && scope == view->scopeKind && ftk::Size2I(w, h) == view->scopeSize))
+            return 0;
+        const auto image = tl::drawScope(view->scopePicture, ftk::Size2I(w, h), toScope(scope));
+        if (!image ||
+            image->getSize() != ftk::Size2I(w, h) ||
+            image->getType() != ftk::ImageType::RGBA_U8)
+            return 0;
+        const size_t rowBytes = image->getByteCount() / h;
+        for (int y = 0; y < h; ++y)
+        {
+            memcpy(
+                rgba + static_cast<size_t>(y) * w * 4,
+                image->getData() + y * rowBytes,
+                static_cast<size_t>(w) * 4);
+        }
+        view->scopeKind = scope;
+        view->scopeSize = ftk::Size2I(w, h);
+        return 1;
+    }
+    catch (const std::exception& e)
+    {
+        view->render->setWindow(true);
+        setError(view->engine, e.what());
+    }
+    return 0;
+}
+
+void tl_scope_get_graticule(
+    tl_scope scope,
+    tl_scope_line* lines,
+    int* lineCount,
+    tl_scope_label* labels,
+    int* labelCount,
+    int* square)
+{
+    const tl::ScopeGraticule graticule = tl::getScopeGraticule(toScope(scope));
+    if (lineCount)
+    {
+        const int room = lines ? std::max(*lineCount, 0) : 0;
+        const int count = static_cast<int>(graticule.lines.size());
+        for (int i = 0; i < std::min(room, count); ++i)
+        {
+            const auto& line = graticule.lines[i];
+            lines[i] = { line.first.x, line.first.y, line.second.x, line.second.y };
+        }
+        *lineCount = count;
+    }
+    if (labelCount)
+    {
+        const int room = labels ? std::max(*labelCount, 0) : 0;
+        const int count = static_cast<int>(graticule.labels.size());
+        for (int i = 0; i < std::min(room, count); ++i)
+        {
+            const auto& label = graticule.labels[i];
+            labels[i].x = label.first.x;
+            labels[i].y = label.first.y;
+            snprintf(labels[i].text, sizeof(labels[i].text), "%s", label.second.c_str());
+        }
+        *labelCount = count;
+    }
+    if (square)
+    {
+        *square = graticule.square ? 1 : 0;
+    }
 }
 
 namespace tl

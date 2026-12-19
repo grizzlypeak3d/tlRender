@@ -538,6 +538,42 @@ static void samples(void)
     CHECK(tl_view_sample(NULL, 0.F, 0.F, 8.F, 4, NULL, NULL) == 0);
 }
 
+/* A scope without a view: nothing. The graticules need none: the
+ * waveform's lines and labels, counted whatever room there is, and the
+ * vectorscope's, which is square. */
+static void scopes(void)
+{
+    unsigned char rgba[8 * 8 * 4];
+    CHECK(tl_view_scope(NULL, TL_SCOPE_WAVEFORM, 8, 8, rgba) == 0);
+
+    tl_scope_line lines[256];
+    tl_scope_label labels[32];
+    int lineCount = 256;
+    int labelCount = 32;
+    int square = 1;
+    tl_scope_get_graticule(TL_SCOPE_WAVEFORM, lines, &lineCount, labels, &labelCount, &square);
+    CHECK(lineCount > 0 && lineCount <= 256);
+    CHECK(labelCount > 0 && labelCount <= 32);
+    CHECK(square == 0);
+    CHECK(lines[0].x0 >= 0.F && lines[0].x1 <= 1.F);
+    CHECK(strlen(labels[0].text) > 0);
+
+    int count = 0;
+    tl_scope_get_graticule(TL_SCOPE_WAVEFORM, NULL, &count, NULL, NULL, NULL);
+    CHECK(count == lineCount);
+    count = 1;
+    tl_scope_line one;
+    memset(&one, 0, sizeof(one));
+    tl_scope_get_graticule(TL_SCOPE_WAVEFORM, &one, &count, NULL, NULL, NULL);
+    CHECK(count == lineCount);
+    CHECK(one.x0 == lines[0].x0 && one.y1 == lines[0].y1);
+
+    lineCount = 256;
+    tl_scope_get_graticule(TL_SCOPE_VECTORSCOPE, lines, &lineCount, NULL, NULL, &square);
+    CHECK(lineCount > 0 && lineCount <= 256);
+    CHECK(square == 1);
+}
+
 /* An image sequence, with a "#" for the frame number, and one of its frames,
  * which is that one picture whatever is beside it. */
 static void sequences(tl_engine* engine)
@@ -594,6 +630,7 @@ int main(void)
 
     extensions(engine);
     samples();
+    scopes();
     players(engine);
     timelines(engine);
     sequences(engine);
