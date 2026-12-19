@@ -2,6 +2,7 @@
 # there, so every configuration has one image format.
 set(HEADERS
     Decode.h
+    DecodeSize.h
     Export.h
     IO.h
     IOInline.h
@@ -18,6 +19,7 @@ set(HEADERS_PRIVATE
 
 set(SOURCE
     Decode.cpp
+    DecodeSize.cpp
     IO.cpp
     PNG.cpp
     PNGRead.cpp

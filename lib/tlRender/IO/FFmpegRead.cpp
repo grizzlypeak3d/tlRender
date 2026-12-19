@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: BSD-3-Clause
 // Copyright Contributors to the tlRender project.
 
+#include <tlRender/IO/DecodeSize.h>
 #include <tlRender/IO/FFmpegReadPrivate.h>
 
 #include <ftk/Core/Assert.h>
@@ -655,6 +656,20 @@ namespace tl
                     VideoData data;
                     data.time = videoRequest->time;
                     data.image = p.readVideo->frameFor(p.currentTime);
+                    // At the size the request asks for: a frame in memory
+                    // reduced here, and one the hardware decoded and left
+                    // on the GPU reduced there.
+                    applyDecodeSize(data, videoRequest->options);
+                    if (data.image && !data.size.isValid() && 0 != data.image->getTextureHandle())
+                    {
+                        const auto decodeSize = getDecodeSize(videoRequest->options);
+                        const int divisor = decodeSize.has_value() ? getDivisor(decodeSize.value()) : 1;
+                        if (auto reduced = p.readVideo->reduceTexture(data.image, divisor))
+                        {
+                            data.size = data.image->getSize();
+                            data.image = reduced;
+                        }
+                    }
                     guard.setValue(std::move(data));
 
                     const double seconds = std::chrono::duration<double>(

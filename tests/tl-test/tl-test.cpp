@@ -12,6 +12,7 @@
 #include <tlRender/TimelineTest/CPUColorTest.h>
 #include <tlRender/TimelineTest/ColorOptionsTest.h>
 #include <tlRender/TimelineTest/CompareOptionsTest.h>
+#include <tlRender/TimelineTest/DecodeSizeTest.h>
 #include <tlRender/TimelineTest/DisplayOptionsTest.h>
 #include <tlRender/TimelineTest/ForegroundOptionsTest.h>
 #include <tlRender/TimelineTest/PlayerOptionsTest.h>
@@ -169,6 +170,7 @@ namespace tl
             p.tests.push_back(timeline_tests::CPUColorTest::create(context));
             p.tests.push_back(timeline_tests::ColorOptionsTest::create(context));
             p.tests.push_back(timeline_tests::CompareOptionsTest::create(context));
+            p.tests.push_back(timeline_tests::DecodeSizeTest::create(context));
             p.tests.push_back(timeline_tests::DisplayOptionsTest::create(context));
             p.tests.push_back(timeline_tests::ForegroundOptionsTest::create(context));
             p.tests.push_back(timeline_tests::PlayerOptionsTest::create(context));

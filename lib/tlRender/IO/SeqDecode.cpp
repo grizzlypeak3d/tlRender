@@ -3,6 +3,7 @@
 
 #include <tlRender/IO/SeqDecode.h>
 
+#include <tlRender/IO/DecodeSize.h>
 #include <tlRender/IO/SeqIO.h>
 
 #include <ftk/Core/FileIO.h>
@@ -309,7 +310,9 @@ namespace tl
                 // The time is the frame being asked for rather than the one
                 // the image was decoded for: the picture is the same, where
                 // it sits in the timeline is not.
-                return VideoData(time, _cacheLayer, _cacheImage);
+                VideoData out(time, _cacheLayer, _cacheImage);
+                out.size = _cacheSize;
+                return out;
             }
         }
         VideoData out = _decode->readVideo(name, mem, time, options);
@@ -319,6 +322,9 @@ namespace tl
             sizeTag(tags, !reuse, name, mem);
             out.image->setTags(tags);
         }
+        // At the size the options ask for, here where it was decoded: on
+        // the thread that decoded it, and before it is kept.
+        applyDecodeSize(out, options);
         if (reuse && out.image)
         {
             std::unique_lock<std::mutex> lock(_cacheMutex);
@@ -326,6 +332,7 @@ namespace tl
             _cacheOptions = options;
             _cacheLayer = out.layer;
             _cacheImage = out.image;
+            _cacheSize = out.size;
         }
         return out;
     }

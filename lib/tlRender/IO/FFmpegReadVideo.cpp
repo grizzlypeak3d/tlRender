@@ -1161,9 +1161,117 @@ namespace tl
             _close();
         }
 
+        std::shared_ptr<ftk::Image> ReadVideo::reduceTexture(
+            const std::shared_ptr<ftk::Image>& image,
+            int divisor)
+        {
+            std::shared_ptr<ftk::Image> out;
+#if defined(__APPLE__)
+            if (!image || divisor < 2 || 0 == image->getTextureHandle())
+                return out;
+            CVPixelBufferRef source = reinterpret_cast<CVPixelBufferRef>(image->getTextureHandle());
+            const OSType format = CVPixelBufferGetPixelFormatType(source);
+            // Even, as the 4:2:0 formats need, and rounded up.
+            const int w = static_cast<int>((CVPixelBufferGetWidth(source) + divisor - 1) / divisor + 1) / 2 * 2;
+            const int h = static_cast<int>((CVPixelBufferGetHeight(source) + divisor - 1) / divisor + 1) / 2 * 2;
+            if (!_reduceSession)
+            {
+                VTPixelTransferSessionRef session = nullptr;
+                if (noErr == VTPixelTransferSessionCreate(kCFAllocatorDefault, &session) && session)
+                {
+                    VTSessionSetProperty(
+                        session,
+                        kVTPixelTransferPropertyKey_DownsamplingMode,
+                        kVTDownsamplingMode_Average);
+                    _reduceSession = session;
+                }
+            }
+            if (_reducePool && (w != _reduceW || h != _reduceH || format != _reduceFormat))
+            {
+                CVPixelBufferPoolRelease(static_cast<CVPixelBufferPoolRef>(_reducePool));
+                _reducePool = nullptr;
+            }
+            if (!_reducePool)
+            {
+                // Buffers the renderer can draw from as it draws the
+                // decoder's: backed by a surface, and for Metal.
+                CFNumberRef wn = CFNumberCreate(nullptr, kCFNumberIntType, &w);
+                CFNumberRef hn = CFNumberCreate(nullptr, kCFNumberIntType, &h);
+                CFNumberRef fn = CFNumberCreate(nullptr, kCFNumberSInt32Type, &format);
+                CFDictionaryRef surface = CFDictionaryCreate(
+                    nullptr, nullptr, nullptr, 0,
+                    &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
+                const void* keys[] =
+                {
+                    kCVPixelBufferWidthKey,
+                    kCVPixelBufferHeightKey,
+                    kCVPixelBufferPixelFormatTypeKey,
+                    kCVPixelBufferIOSurfacePropertiesKey,
+                    kCVPixelBufferMetalCompatibilityKey
+                };
+                const void* values[] = { wn, hn, fn, surface, kCFBooleanTrue };
+                CFDictionaryRef attributes = CFDictionaryCreate(
+                    nullptr, keys, values, 5,
+                    &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
+                CVPixelBufferPoolRef pool = nullptr;
+                CVPixelBufferPoolCreate(nullptr, nullptr, attributes, &pool);
+                CFRelease(attributes);
+                CFRelease(surface);
+                CFRelease(wn);
+                CFRelease(hn);
+                CFRelease(fn);
+                _reducePool = pool;
+                _reduceW = w;
+                _reduceH = h;
+                _reduceFormat = format;
+            }
+            CVPixelBufferRef reduced = nullptr;
+            if (_reduceSession &&
+                _reducePool &&
+                kCVReturnSuccess == CVPixelBufferPoolCreatePixelBuffer(
+                    nullptr, static_cast<CVPixelBufferPoolRef>(_reducePool), &reduced) &&
+                reduced)
+            {
+                if (noErr == VTPixelTransferSessionTransferImage(
+                    static_cast<VTPixelTransferSessionRef>(_reduceSession), source, reduced))
+                {
+                    ftk::ImageInfo info = image->getInfo();
+                    info.size.w = w;
+                    info.size.h = h;
+                    out = ftk::Image::create(
+                        info,
+                        reinterpret_cast<uintptr_t>(reduced),
+                        [](uintptr_t handle)
+                        {
+                            CVPixelBufferRelease(reinterpret_cast<CVPixelBufferRef>(handle));
+                        });
+                    out->setTags(image->getTags());
+                }
+                else
+                {
+                    CVPixelBufferRelease(reduced);
+                }
+            }
+#endif // __APPLE__
+            return out;
+        }
+
         void ReadVideo::_close()
         {
             _stopPacketThread();
+#if defined(__APPLE__)
+            if (_reducePool)
+            {
+                CVPixelBufferPoolRelease(static_cast<CVPixelBufferPoolRef>(_reducePool));
+                _reducePool = nullptr;
+            }
+            if (_reduceSession)
+            {
+                VTPixelTransferSessionInvalidate(static_cast<VTPixelTransferSessionRef>(_reduceSession));
+                CFRelease(static_cast<VTPixelTransferSessionRef>(_reduceSession));
+                _reduceSession = nullptr;
+            }
+#endif // __APPLE__
             if (_swsContext)
             {
                 sws_freeContext(_swsContext);

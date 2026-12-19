@@ -5,6 +5,7 @@ set(HEADERS
     ColorCases.h
     ColorOptionsTest.h
     CompareOptionsTest.h
+    DecodeSizeTest.h
     DisplayOptionsTest.h
     ForegroundOptionsTest.h
     PlayerOptionsTest.h
@@ -21,6 +22,7 @@ set(SOURCE
     CPUColorTest.cpp
     ColorOptionsTest.cpp
     CompareOptionsTest.cpp
+    DecodeSizeTest.cpp
     DisplayOptionsTest.cpp
     ForegroundOptionsTest.cpp
     PlayerOptionsTest.cpp

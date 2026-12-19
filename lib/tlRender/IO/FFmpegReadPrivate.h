@@ -150,6 +150,15 @@ namespace tl
             //! the same time and the picture drifted from the sound.
             std::shared_ptr<ftk::Image> frameFor(const OTIO_NS::RationalTime&);
 
+            //! Reduce a frame the hardware decoded and left on the GPU
+            //! (see the "Texture" option), on the GPU: each pixel the
+            //! average of the pixels it stands for, in a buffer of its own
+            //! that the image keeps. Returns nothing for any other image,
+            //! and where the system cannot do it.
+            std::shared_ptr<ftk::Image> reduceTexture(
+                const std::shared_ptr<ftk::Image>&,
+                int divisor);
+
         private:
             int _decode(const OTIO_NS::RationalTime& currentTime);
             void _copy(const std::shared_ptr<ftk::Image>&, AVFrame* frame);
@@ -199,6 +208,14 @@ namespace tl
             AVFrame* _swFrame = nullptr;
             bool _hwAccel = false;
             bool _hwLogged = false;
+            //! What reduceTexture() scales with and into, kept from one
+            //! frame to the next (a VTPixelTransferSession and a
+            //! CVPixelBufferPool), and what the pool's buffers are.
+            void* _reduceSession = nullptr;
+            void* _reducePool = nullptr;
+            int _reduceW = 0;
+            int _reduceH = 0;
+            uint32_t _reduceFormat = 0;
             bool _textures = false;
             //! After a seek, the frames between the keyframe and the one
             //! asked for are decoded only to be thrown away: the ones no

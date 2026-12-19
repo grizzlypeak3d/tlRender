@@ -99,6 +99,7 @@ namespace tl
         mutable IOOptions _cacheOptions;
         mutable uint16_t _cacheLayer = 0;
         mutable std::shared_ptr<ftk::Image> _cacheImage;
+        mutable ftk::Size2I _cacheSize;
 
         int64_t _startFrame = 0;
         int64_t _endFrame = 0;
