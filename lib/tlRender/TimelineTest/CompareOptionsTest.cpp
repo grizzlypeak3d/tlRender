@@ -50,6 +50,29 @@ namespace tl
                 FTK_CHECK(withHeldFrame({}, held).empty());
             }
             {
+                // An image decoded smaller than its picture is laid out at
+                // the picture's size: the box, the render size and where a
+                // position falls are the media's, whatever was decoded.
+                VideoFrame frame;
+                VideoLayer layer;
+                layer.image = ftk::Image::create(ftk::ImageInfo(2048, 1080, ftk::ImageType::RGB_U8));
+                FTK_CHECK(ftk::Size2I(2048, 1080) == getLayoutInfo(layer).size);
+                FTK_CHECK(!getLayoutInfoB(layer).size.isValid());
+                frame.layers.push_back(layer);
+                FTK_CHECK(ftk::Size2I(2048, 1080) == getRenderSize(CompareOptions(), AspectRatioOptions(), { frame }));
+                frame.layers[0].size = ftk::Size2I(4096, 2160);
+                FTK_CHECK(ftk::Size2I(4096, 2160) == getLayoutInfo(frame.layers[0]).size);
+                FTK_CHECK(ftk::Size2I(4096, 2160) == getRenderSize(CompareOptions(), AspectRatioOptions(), { frame }));
+                const auto boxes = getBoxes(CompareOptions(), AspectRatioOptions(), { frame });
+                FTK_CHECK(1 == boxes.size());
+                FTK_CHECK(ftk::Box2I(0, 0, 4096, 2160) == boxes[0]);
+                VideoLayer layerB;
+                layerB.imageB = layer.image;
+                layerB.sizeB = ftk::Size2I(4096, 2160);
+                FTK_CHECK(ftk::Size2I(4096, 2160) == getLayoutInfoB(layerB).size);
+                FTK_CHECK(layerB != VideoLayer());
+            }
+            {
                 CompareOptions options;
                 options.compare = Compare::B;
                 FTK_CHECK(options == options);

@@ -111,6 +111,12 @@ namespace tl
         uint16_t                    layer = 0;
         std::shared_ptr<ftk::Image> image;
 
+        //! The size the picture has in the media, when the image was
+        //! decoded smaller: a reader may decode at a part of the size to
+        //! keep up, and the picture is still laid out, measured and drawn
+        //! on at its own size. Empty when the image is the picture's size.
+        ftk::Size2I                 size;
+
         //! Whether the image stands in for a frame the media does not have,
         //! rather than being the frame that was asked for. Reported whatever
         //! the policy, so that showing it is a display choice and costs no

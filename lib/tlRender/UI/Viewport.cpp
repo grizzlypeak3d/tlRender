@@ -891,9 +891,9 @@ namespace tl
                                 ftk::V2I(
                                     std::lround(bounds.value().max.x),
                                     std::lround(bounds.value().max.y))),
-                            image->getInfo(),
+                            layer.image ? getLayoutInfo(layer) : getLayoutInfoB(layer),
                             aspectRatio);
-                        size = image->getInfo().size;
+                        size = (layer.image ? getLayoutInfo(layer) : getLayoutInfoB(layer)).size;
                         return box.w() > 0 && box.h() > 0 && size.isValid();
                     }
                 }
@@ -944,12 +944,14 @@ namespace tl
                                     ftk::V2I(
                                         std::lround(bounds.value().max.x),
                                         std::lround(bounds.value().max.y))),
-                                image->getInfo(),
+                                layer.image ? getLayoutInfo(layer) : getLayoutInfoB(layer),
                                 aspectRatio);
                             if (ftk::contains(box, canvasPos))
                             {
                                 return mapInto(
-                                    canvasPos, box, image->getInfo().size);
+                                    canvasPos,
+                                    box,
+                                    (layer.image ? getLayoutInfo(layer) : getLayoutInfoB(layer)).size);
                             }
                         }
                     }
@@ -961,7 +963,9 @@ namespace tl
                     if (image)
                     {
                         return mapInto(
-                            renderPos, boxes[i], image->getInfo().size);
+                            renderPos,
+                            boxes[i],
+                            (layer.image ? getLayoutInfo(layer) : getLayoutInfoB(layer)).size);
                     }
                 }
             }

@@ -1098,6 +1098,7 @@ namespace tl
                 {
                     const VideoData data = i.image.get();
                     layer.image = data.image;
+                    layer.size = data.size;
                     layer.missing = data.missing;
                     layer.heldFrom = data.heldFrom;
                     layer.declined = data.declined;
@@ -1106,6 +1107,7 @@ namespace tl
                 {
                     const VideoData dataB = i.imageB.get();
                     layer.imageB = dataB.image;
+                    layer.sizeB = dataB.size;
                     layer.declined |= dataB.declined;
                 }
             }

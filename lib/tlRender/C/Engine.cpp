@@ -2009,10 +2009,15 @@ unsigned long long tl_timeline_request_poster(tl_timeline* timeline, double seco
     // The browser's kind: the file is not kept open for the next
     // request, as the timeline widget's are. A library of bundles kept
     // open would map every one of them.
+    // Within the timeline: the middle of one frame rounds to the frame
+    // after it, which a timeline of one frame does not have.
+    const OTIO_NS::RationalTime time = std::min(
+        range.start_time() + OTIO_NS::RationalTime(seconds * rate, rate).round(),
+        range.end_time_inclusive());
     auto request = thumbnails->getThumbnail(
         timeline->timeline->getPath(),
         height,
-        range.start_time() + OTIO_NS::RationalTime(seconds * rate, rate).round(),
+        std::max(time, range.start_time()),
         tl::IOOptions(),
         tl::ui::ThumbnailType::Browser);
     std::unique_lock<std::mutex> lock(timeline->engine->posterMutex);
@@ -2551,7 +2556,7 @@ void tl_view_draw(tl_view* view)
             !frames.front().layers.empty() &&
             frames.front().layers.front().image)
         {
-            view->picture.imageSize = frames.front().layers.front().image->getSize();
+            view->picture.imageSize = tl::getLayoutInfo(frames.front().layers.front()).size;
         }
         const ftk::M44F vm =
             ftk::translate(ftk::V3F(pos.x, pos.y, 0.F)) *

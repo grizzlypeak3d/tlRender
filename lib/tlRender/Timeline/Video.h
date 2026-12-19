@@ -33,6 +33,13 @@ namespace tl
         //! options of its own.
         ftk::ImageOptions           imageOptionsB;
 
+        //! The size the picture of "image" has in its media, when the
+        //! image was decoded smaller (see VideoData::size); empty when the
+        //! image is the picture's size. See getLayoutInfo().
+        ftk::Size2I                 size;
+        //! The same for "imageB".
+        ftk::Size2I                 sizeB;
+
         //! The box the image occupies within the timeline canvas, when the
         //! clip provides OTIO spatial coordinates (see the
         //! "available_image_bounds" media reference property). Clips that
@@ -112,4 +119,14 @@ namespace tl
 
     //! Compare the time values of video frames.
     TL_TIMELINE_API bool isTimeEqual(const VideoFrame&, const VideoFrame&);
+
+    //! What a layer's image is laid out by: the image's information, with
+    //! the size its picture has in the media when the image was decoded
+    //! smaller. A position in the picture, a drawing on it and the box it
+    //! is drawn into are in that size, whatever was decoded. Without an
+    //! image, nothing.
+    TL_TIMELINE_API ftk::ImageInfo getLayoutInfo(const VideoLayer&);
+
+    //! The same for the layer's "imageB".
+    TL_TIMELINE_API ftk::ImageInfo getLayoutInfoB(const VideoLayer&);
 }

@@ -57,12 +57,12 @@ namespace tl
                 {
                     if (layer.image)
                     {
-                        info = layer.image->getInfo();
+                        info = getLayoutInfo(layer);
                         break;
                     }
                     else if (layer.imageB)
                     {
-                        info = layer.imageB->getInfo();
+                        info = getLayoutInfoB(layer);
                         break;
                     }
                 }

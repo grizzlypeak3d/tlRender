@@ -844,7 +844,7 @@ namespace tl
                                         layer.image,
                                         getBox(
                                             layerBox(layer.bounds),
-                                            layer.image->getInfo(),
+                                            getLayoutInfo(layer),
                                             displayOptions.aspectRatio),
                                         ftk::Color4F(1.F, 1.F, 1.F),
                                         imageOptionsTmp,
@@ -865,7 +865,7 @@ namespace tl
                                         layer.imageB,
                                         getBox(
                                             layerBox(layer.boundsB),
-                                            layer.imageB->getInfo(),
+                                            getLayoutInfoB(layer),
                                             displayOptions.aspectRatio),
                                         ftk::Color4F(1.F, 1.F, 1.F),
                                         imageOptionsTmp,
@@ -908,7 +908,7 @@ namespace tl
                                     layer.image,
                                     getBox(
                                         layerBox(layer.bounds),
-                                        layer.image->getInfo(),
+                                        getLayoutInfo(layer),
                                         displayOptions.aspectRatio),
                                     ftk::Color4F(1.F, 1.F, 1.F, 1.F - layer.transitionValue),
                                     imageOptionsTmp,
@@ -923,7 +923,7 @@ namespace tl
                                     layer.imageB,
                                     getBox(
                                         layerBox(layer.boundsB),
-                                        layer.imageB->getInfo(),
+                                        getLayoutInfoB(layer),
                                         displayOptions.aspectRatio),
                                     ftk::Color4F(1.F, 1.F, 1.F, layer.transitionValue),
                                     imageOptionsTmp,
@@ -941,7 +941,7 @@ namespace tl
                                 layer.image,
                                 getBox(
                                     layerBox(layer.bounds),
-                                    layer.image->getInfo(),
+                                    getLayoutInfo(layer),
                                     displayOptions.aspectRatio),
                                 ftk::Color4F(1.F, 1.F, 1.F),
                                 imageOptionsTmp,

@@ -479,7 +479,7 @@ namespace tl
                             layer.image,
                             getBox(
                                 layerBox(layer.bounds),
-                                layer.image->getInfo(),
+                                getLayoutInfo(layer),
                                 displayOptions.aspectRatio),
                             color,
                             options(layer.imageOptions),
@@ -492,7 +492,7 @@ namespace tl
                             layer.imageB,
                             getBox(
                                 layerBox(layer.boundsB),
-                                layer.imageB->getInfo(),
+                                getLayoutInfoB(layer),
                                 displayOptions.aspectRatio),
                             color,
                             options(layer.imageOptionsB),

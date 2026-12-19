@@ -23,4 +23,32 @@ namespace tl
     {
         return a.time.strictly_equal(b.time);
     }
+
+    ftk::ImageInfo getLayoutInfo(const VideoLayer& layer)
+    {
+        ftk::ImageInfo out;
+        if (layer.image)
+        {
+            out = layer.image->getInfo();
+            if (layer.size.isValid())
+            {
+                out.size = layer.size;
+            }
+        }
+        return out;
+    }
+
+    ftk::ImageInfo getLayoutInfoB(const VideoLayer& layer)
+    {
+        ftk::ImageInfo out;
+        if (layer.imageB)
+        {
+            out = layer.imageB->getInfo();
+            if (layer.sizeB.isValid())
+            {
+                out.size = layer.sizeB;
+            }
+        }
+        return out;
+    }
 }
