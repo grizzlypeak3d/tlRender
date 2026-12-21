@@ -804,13 +804,10 @@ namespace tl
             }
             catch (const std::exception& e)
             {
-                if (logSystem)
-                {
-                    logSystem->print(
-                        "tl::ffmpeg_cmd::getIOInfo",
-                        e.what(),
-                        ftk::LogType::Error);
-                }
+                // For whoever opened the file to report, as above, and not
+                // logged here: a file browser's thumbnails ask every file
+                // in a folder, a render still being written among them
+                // (DJV #1005).
                 if (error)
                 {
                     *error = e.what();

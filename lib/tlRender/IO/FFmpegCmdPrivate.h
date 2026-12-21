@@ -59,9 +59,9 @@ namespace tl
         //! the channels of one track (see ffmpeg::Options::audioMerge).
         //!
         //! What went wrong, when something did, is given back for the reader
-        //! to report to whoever opened the file. No ffprobe to run is given
-        //! back and not logged: a file browser asks about every movie in a
-        //! directory, and each one that needs FFmpeg would be an error on
+        //! to report to whoever opened the file, and not logged: a file
+        //! browser asks about every movie in a directory, and each one that
+        //! needs FFmpeg, or that ffprobe cannot read, would be an error on
         //! the screen for a file nobody opened.
         IOInfo getIOInfo(
             const ftk::Path&,

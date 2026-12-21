@@ -26,6 +26,7 @@ namespace tl
             void _seqFrame();
             void _separateAudio();
             void _timelineCache();
+            void _unreadable();
         };
     }
 }
