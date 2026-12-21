@@ -916,25 +916,32 @@ namespace tl
                         ftk::M44F(),
                         defaults);
                     render->end();
-                    std::array<float, 4> rgba = { 0.F, 0.F, 0.F, 0.F };
+                    // Read as bytes: OpenGL ES reads a buffer of bytes as
+                    // nothing else, and as floats left this as it was.
+                    std::array<uint8_t, 4> rgba = { 0, 0, 0, 0 };
                     glReadPixels(
                         imageSize.w / 2,
                         imageSize.h / 2,
                         1,
                         1,
                         GL_RGBA,
-                        GL_FLOAT,
+                        GL_UNSIGNED_BYTE,
                         rgba.data());
                     _print(ftk::Format("Clipping warning at {0}: {1} {2} {3} {4}").
-                        arg(value).arg(rgba[0]).arg(rgba[1]).arg(rgba[2]).arg(rgba[3]));
+                        arg(value).
+                        arg(static_cast<int>(rgba[0])).
+                        arg(static_cast<int>(rgba[1])).
+                        arg(static_cast<int>(rgba[2])).
+                        arg(static_cast<int>(rgba[3])));
                     return rgba;
                 };
+                // Marked magenta, marked red, and not marked.
                 const auto black = warning(0.F);
-                FTK_CHECK(black[0] > .9F && black[1] < .1F && black[2] > .9F);
+                FTK_CHECK(black[0] > 230 && black[1] < 25 && black[2] > 230 && black[3] > 230);
                 const auto white = warning(1.F);
-                FTK_CHECK(white[0] > .9F && white[1] < .1F && white[2] < .1F);
+                FTK_CHECK(white[0] > 230 && white[1] < 25 && white[2] < 25 && white[3] > 230);
                 const auto gray = warning(.5F);
-                FTK_CHECK(gray[0] < .1F && gray[1] < .1F && gray[2] < .1F);
+                FTK_CHECK(0 == gray[3]);
             }
         }
 
