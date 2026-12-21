@@ -116,12 +116,13 @@ namespace tl
     };
     FTK_ENUM(TL_TIMELINE_API, ClippingWarningMode);
 
-    //! Clipping warning: a pixel outside the range is covered with a
-    //! warning color, red above and magenta below (the false color
-    //! convention of the camera makers). The mode says what is outside:
-    //! any channel, all three, or the luminance. The range is in
-    //! displayed values, so the default marks what the display cannot
-    //! show; 16/255 to 235/255 marks the video legal range.
+    //! Clipping warning: a pixel at the ends of the range or outside it is
+    //! covered with a warning color, red at the top and magenta at the
+    //! bottom (the false color convention of the camera makers). The mode
+    //! says what is compared: any channel, all three, or the luminance.
+    //! The range is in displayed values, so the default marks what is at
+    //! the display's black or white, or past them; 0.062 to 0.922 marks
+    //! what is outside the video legal range, 16 to 235 of 255.
     //!
     //! An overlay rather than a display adjustment so the picked color
     //! is the color under the warning, not the warning.
@@ -131,9 +132,9 @@ namespace tl
         bool                enabled = false;
         //! What is compared with the range.
         ClippingWarningMode mode    = ClippingWarningMode::AnyChannel;
-        //! The bottom of the range; what is below it is marked magenta.
+        //! The bottom of the range; what is at or below it is marked magenta.
         float               low     = 0.F;
-        //! The top of the range; what is above it is marked red.
+        //! The top of the range; what is at or above it is marked red.
         float               high    = 1.F;
 
         bool operator == (const ClippingWarning&) const = default;

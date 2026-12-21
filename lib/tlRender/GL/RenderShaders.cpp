@@ -182,11 +182,14 @@ namespace tl
                 "        top = dot(c.rgb, vec3(0.2126, 0.7152, 0.0722));\n"
                 "        bottom = top;\n"
                 "    }\n"
-                "    if (top > high)\n"
+                // At the ends of the range as well as past them: nothing in
+                // an 8-bit picture is past the display's black and white, and
+                // what is clipped is at them (DJV #1007).
+                "    if (top >= high)\n"
                 "    {\n"
                 "        outColor = vec4(1.0, 0.0, 0.0, 1.0);\n"
                 "    }\n"
-                "    else if (bottom < low)\n"
+                "    else if (bottom <= low)\n"
                 "    {\n"
                 "        outColor = vec4(1.0, 0.0, 1.0, 1.0);\n"
                 "    }\n"

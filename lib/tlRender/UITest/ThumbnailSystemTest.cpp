@@ -6,6 +6,9 @@
 #include <tlRender/UI/ThumbnailSystem.h>
 
 #include <tlRender/IO/System.h>
+#if defined(TLRENDER_FFMPEG_PLUGIN)
+#include <tlRender/IO/FFmpegCmd.h>
+#endif // TLRENDER_FFMPEG_PLUGIN
 
 #include <tlRender/Timeline/Timeline.h>
 #include <tlRender/Timeline/Util.h>
@@ -14,6 +17,7 @@
 
 #include <ftk/Core/Assert.h>
 #include <ftk/Core/Context.h>
+#include <ftk/Core/FileIO.h>
 #include <ftk/Core/Format.h>
 #include <ftk/Core/LogSystem.h>
 #include <ftk/Core/ObservableList.h>
@@ -49,6 +53,7 @@ namespace tl
             _separateAudio();
             _timelineCache();
             _clipRequests();
+            _unreadable();
             auto thumbnailSystem = _context->getSystem<ui::ThumbnailSystem>();
             const std::vector<ftk::Path> paths =
             {
@@ -358,6 +363,71 @@ namespace tl
                 arg(infoRequests.size() + thumbnailRequests.size()).
                 arg(opens));
             FTK_CHECK(1 == opens);
+        }
+
+        void ThumbnailSystemTest::_unreadable()
+        {
+            // A file with a movie's name that is not one, as a render
+            // still being written is not one yet: it has no thumbnail, and
+            // nothing is said about it. The error is for whoever opens the
+            // file, and a file browser asks every file in the folder
+            // (DJV #1005: with FFmpeg installed, ffprobe's error was logged
+            // for each).
+#if defined(TLRENDER_FFMPEG_PLUGIN)
+            const ftk::Path path(ftk::fromFileSystem(
+                _getTempDir() / "ThumbUnreadable.mov"));
+            {
+                auto io = ftk::FileIO::create(path.get(), ftk::FileMode::Write);
+                io->write("This is not a movie.\n");
+            }
+            if (!_context->getSystem<ReadSystem>()->getPlugin(path))
+            {
+                return;
+            }
+            _print(ftk::Format("ffprobe: \"{0}\"").arg(ffmpeg_cmd::findCommand("ffprobe")));
+
+            auto logSystem = _context->getLogSystem();
+            std::vector<std::string> errors;
+            auto logObserver = ftk::ListObserver<ftk::LogItem>::create(
+                logSystem->observeLogItems(),
+                [&errors](const std::vector<ftk::LogItem>& value)
+                {
+                    for (const auto& item : value)
+                    {
+                        if (ftk::LogType::Error == item.type)
+                        {
+                            errors.push_back(ftk::getLabel(item));
+                        }
+                    }
+                });
+            logSystem->tick();
+            errors.clear();
+
+            auto thumbnailSystem = _context->getSystem<ui::ThumbnailSystem>();
+            auto infoRequest = thumbnailSystem->getInfo(path);
+            FTK_CHECK(infoRequest.future.get().video.empty());
+            auto thumbnailRequest = thumbnailSystem->getThumbnail(path, 64);
+            FTK_CHECK(!thumbnailRequest.future.get());
+            logSystem->tick();
+            for (const auto& error : errors)
+            {
+                _print(error);
+            }
+            FTK_CHECK(errors.empty());
+
+            // Opened, it says why.
+            std::string error;
+            try
+            {
+                Timeline::create(_context, path);
+            }
+            catch (const std::exception& e)
+            {
+                error = e.what();
+            }
+            _print(error);
+            FTK_CHECK(error.find("ThumbUnreadable.mov") != std::string::npos);
+#endif // TLRENDER_FFMPEG_PLUGIN
         }
 
         void ThumbnailSystemTest::_overwritten()
