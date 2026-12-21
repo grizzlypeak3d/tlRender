@@ -893,6 +893,48 @@ namespace tl
                     ftk::M44F(),
                     options);
                 render->end();
+
+                // With the default range, what is at the display's black
+                // and white is marked: nothing in an 8-bit picture is past
+                // them, and the warning showed nothing (DJV #1007).
+                const auto warning = [&](float value)
+                {
+                    {
+                        ftk::gl::OffscreenBufferBinding videoBinding(video);
+                        glClearColor(value, value, value, 1.F);
+                        glClear(GL_COLOR_BUFFER_BIT);
+                    }
+                    ClippingWarning defaults;
+                    defaults.enabled = true;
+                    render->begin(imageSize);
+                    render->clearViewport(ftk::Color4F(0.F, 0.F, 0.F, 0.F));
+                    render->drawClippingWarning(
+                        video->getColorID(),
+                        ftk::Box2I(ftk::V2I(), imageSize),
+                        true,
+                        boxes,
+                        ftk::M44F(),
+                        defaults);
+                    render->end();
+                    std::array<float, 4> rgba = { 0.F, 0.F, 0.F, 0.F };
+                    glReadPixels(
+                        imageSize.w / 2,
+                        imageSize.h / 2,
+                        1,
+                        1,
+                        GL_RGBA,
+                        GL_FLOAT,
+                        rgba.data());
+                    _print(ftk::Format("Clipping warning at {0}: {1} {2} {3} {4}").
+                        arg(value).arg(rgba[0]).arg(rgba[1]).arg(rgba[2]).arg(rgba[3]));
+                    return rgba;
+                };
+                const auto black = warning(0.F);
+                FTK_CHECK(black[0] > .9F && black[1] < .1F && black[2] > .9F);
+                const auto white = warning(1.F);
+                FTK_CHECK(white[0] > .9F && white[1] < .1F && white[2] < .1F);
+                const auto gray = warning(.5F);
+                FTK_CHECK(gray[0] < .1F && gray[1] < .1F && gray[2] < .1F);
             }
         }
 
