@@ -55,6 +55,40 @@ namespace tl
         double scale,
         const ftk::V2F& offset);
 
+    //! A frame waiting to be decoded; see pickRead().
+    struct ReadCandidate
+    {
+        //! The timeline time of the frame, when it has one.
+        std::optional<OTIO_NS::RationalTime> time;
+        //! Whether it was at or ahead of the playhead when it was queued.
+        bool wasAhead = false;
+        //! Whether it may be given up on; see Timeline::getVideo().
+        bool skippable = false;
+    };
+
+    //! What a decoding thread does next; see pickRead().
+    struct ReadPick
+    {
+        //! The frame to decode, if any.
+        std::optional<size_t> next;
+        //! The frames to give up on.
+        std::vector<size_t> declined;
+    };
+
+    //! Choose the next frame to decode, given where the playhead is: those
+    //! ahead of it first, nearest first. While playing, a skippable frame the
+    //! playhead will have passed before it is decoded, and one it has passed
+    //! already, are declined rather than decoded (VideoData::declined); one
+    //! that is not skippable comes before them all. "lead" is how
+    //! far the playhead moves while a frame is decoded, in frames. When none
+    //! can be decoded in time the furthest ahead is decoded anyway.
+    TL_TIMELINE_API ReadPick pickRead(
+        const std::vector<ReadCandidate>&,
+        const OTIO_NS::RationalTime* playhead,
+        bool reverse,
+        bool playing,
+        double lead);
+
     struct Timeline::Private
     {
         std::weak_ptr<ftk::Context> context;
@@ -239,6 +273,7 @@ namespace tl
             uint64_t id = 0;
             OTIO_NS::RationalTime time;
             IOOptions options;
+            bool skippable = false;
             std::promise<VideoFrame> promise;
             // Cancelled while in progress: finished like any other, with
             // whatever the reads return, since nobody is waiting.
@@ -280,6 +315,7 @@ namespace tl
             OTIO_NS::RationalTime time;
             bool reverse = false;
             bool playing = false;
+            double rate = 0.0;
 
             bool operator == (const RequestPriority&) const = default;
         };
@@ -342,6 +378,11 @@ namespace tl
                 std::promise<VideoData> promise;
                 //! The timeline time of the frame, for the priority.
                 std::optional<OTIO_NS::RationalTime> time;
+                //! Whether it was at or ahead of the playhead when queued.
+                bool wasAhead = false;
+                //! The request the frame is for, or zero; see dropReads().
+                uint64_t requestId = 0;
+                bool skippable = false;
             };
             std::vector<std::thread> threads;
             std::list<Task> tasks;
@@ -350,6 +391,9 @@ namespace tl
             bool stopped = false;
             //! A copy of the request priority, guarded by the pool's mutex.
             std::optional<RequestPriority> priority;
+            //! How long a frame takes to decode, in seconds, averaged over
+            //! the last decodes; guarded by the pool's mutex.
+            std::optional<double> decodeSeconds;
         };
         ReadPool readPool;
 
@@ -360,7 +404,21 @@ namespace tl
         // decode throws, which is what a reader did with a failed frame.
         std::future<VideoData> submitRead(
             std::function<VideoData()>,
-            const std::optional<OTIO_NS::RationalTime>& time = std::nullopt);
+            const std::optional<OTIO_NS::RationalTime>& time = std::nullopt,
+            uint64_t requestId = 0,
+            bool skippable = false);
+        // Give the frames of cancelled requests back without decoding the
+        // ones that have not started.
+        void dropReads(const std::vector<uint64_t>& requestIds);
+        // Give up on the queued frames that can no longer be shown, as the
+        // playhead moves rather than when a thread is next free: the frames
+        // further ahead that take their places are then waiting for it.
+        void pruneReads();
+        // How far the playhead moves while a frame is decoded, in frames;
+        // call with the pool's mutex held.
+        double readLead() const;
+        // Add a decode to the average time a frame takes.
+        void measureRead(double seconds);
 
         // Give up on a request that has not resolved, so that a caller
         // waiting on its future is not left waiting forever. The frame comes
