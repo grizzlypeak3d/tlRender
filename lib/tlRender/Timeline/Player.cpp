@@ -1431,6 +1431,7 @@ namespace tl
             p.mutex.state.playing =
                 p.playback->get() != Playback::Stop &&
                 !p.buffering->get();
+            p.mutex.state.speed = p.speed->get() * p.speedMult->get();
             // The picture for the time this tick moved to, when the thread
             // has it ready; otherwise what the thread last found, unless
             // the picture already shown is nearer the time: the thread
@@ -1507,27 +1508,46 @@ namespace tl
             p.thread.cacheDir = cacheDir;
 
             // Tell the timelines where the playhead is, so that they serve
-            // the frames it reaches first.
+            // the frames it reaches first. With every frame played the clock
+            // waits for them, so none is declined.
+            const bool skipping = p.isSkipping();
+            const double rate = state.playing ? state.speed : 0.0;
+            // A timeline that joins the comparison has not been told yet, and
+            // one that returns to it holds what it was told before. What
+            // changes the comparison clears the cache as well.
+            if (clearCache)
+            {
+                p.thread.requestPriorityTime.reset();
+            }
             if (!p.thread.requestPriorityTime.has_value() ||
                 !p.thread.requestPriorityTime->strictly_equal(state.currentTime) ||
                 p.thread.requestPriorityDir != cacheDir ||
-                p.thread.requestPriorityPlaying != state.playing)
+                p.thread.requestPriorityPlaying != skipping ||
+                p.thread.requestPrioritySpeed != rate)
             {
                 p.thread.requestPriorityTime = state.currentTime;
                 p.thread.requestPriorityDir = cacheDir;
-                p.thread.requestPriorityPlaying = state.playing;
+                p.thread.requestPriorityPlaying = skipping;
+                p.thread.requestPrioritySpeed = rate;
                 const bool reverse = CacheDir::Reverse == cacheDir;
-                p.timeline->setRequestPriority(state.currentTime, reverse, state.playing);
+                p.timeline->setRequestPriority(
+                    state.currentTime,
+                    reverse,
+                    skipping,
+                    rate);
                 for (const auto& compare : state.compare)
                 {
+                    const OTIO_NS::RationalTime compareTime = tl::getCompareTime(
+                        state.currentTime,
+                        p.timeRange,
+                        compare->getTimeRange(),
+                        state.compareTime);
                     compare->setRequestPriority(
-                        tl::getCompareTime(
-                            state.currentTime,
-                            p.timeRange,
-                            compare->getTimeRange(),
-                            state.compareTime),
+                        compareTime,
                         reverse,
-                        state.playing);
+                        skipping,
+                        // The same seconds pass in both, at its own rate.
+                        rate * compareTime.rate() / state.currentTime.rate());
                 }
             }
 

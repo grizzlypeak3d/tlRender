@@ -28,6 +28,7 @@
 #include <opentimelineio/transition.h>
 
 #include <algorithm>
+#include <cmath>
 #include <set>
 
 namespace tl
@@ -56,6 +57,25 @@ namespace tl
             return ahead >= 0.0 ? ahead : (behind + d);
         }
 
+        // How many frames a time is ahead of the playhead, in the direction
+        // of playback; negative behind it.
+        double getAhead(
+            const OTIO_NS::RationalTime& playhead,
+            bool reverse,
+            const OTIO_NS::RationalTime& time)
+        {
+            const double d =
+                time.rescaled_to(playhead.rate()).value() - playhead.value();
+            return reverse ? -d : d;
+        }
+
+        // While playing, a frame nearer than this is gone by the time it
+        // is decoded.
+        double getSkip(bool playing, double lead)
+        {
+            return playing ? std::max(std::ceil(lead - .5), 0.0) : 0.0;
+        }
+
         const std::chrono::milliseconds timeout(5);
 
         // How often an otherwise idle timeline wakes to log itself, and so
@@ -78,6 +98,99 @@ namespace tl
                 }
             }
         }
+    }
+
+    ReadPick pickRead(
+        const std::vector<ReadCandidate>& candidates,
+        const OTIO_NS::RationalTime* playhead,
+        bool reverse,
+        bool playing,
+        double lead)
+    {
+        ReadPick out;
+        if (candidates.empty())
+        {
+            return out;
+        }
+        if (!playhead)
+        {
+            out.next = 0;
+            return out;
+        }
+
+        const double skip = getSkip(playing, lead);
+        std::optional<size_t> inTime;
+        double inTimeAhead = 0.0;
+        std::vector<size_t> tooNear;
+        std::optional<size_t> furthest;
+        double furthestAhead = 0.0;
+        std::optional<size_t> other;
+        double otherKey = 0.0;
+        std::optional<size_t> asked;
+        for (size_t i = 0; i < candidates.size(); ++i)
+        {
+            const ReadCandidate& candidate = candidates[i];
+            if (playing && !candidate.skippable)
+            {
+                // Someone waits for it, and it is not given up on: it is
+                // not left behind the frames of the playback either.
+                if (!asked)
+                {
+                    asked = i;
+                }
+                continue;
+            }
+            if (candidate.time.has_value())
+            {
+                const double ahead = getAhead(*playhead, reverse, *candidate.time);
+                if (ahead >= 0.0)
+                {
+                    if (ahead < skip)
+                    {
+                        tooNear.push_back(i);
+                        if (!furthest || ahead > furthestAhead)
+                        {
+                            furthest = i;
+                            furthestAhead = ahead;
+                        }
+                    }
+                    else if (!inTime || ahead < inTimeAhead)
+                    {
+                        inTime = i;
+                        inTimeAhead = ahead;
+                    }
+                    continue;
+                }
+                if (playing && candidate.wasAhead)
+                {
+                    // The playhead has passed it. A frame behind it when it
+                    // was asked for is not: it is one a loop comes to.
+                    out.declined.push_back(i);
+                    continue;
+                }
+            }
+            const double key = getRequestKey(playhead, reverse, candidate.time);
+            if (!other || key < otherKey)
+            {
+                other = i;
+                otherKey = key;
+            }
+        }
+        // With nothing that can make it, the furthest ahead comes nearest
+        // to it, and is decoded. It still arrives late when more frames go
+        // by during a decode than are asked for ahead.
+        out.next = asked ? asked : (inTime ? inTime : (furthest ? furthest : other));
+        // The rest that cannot make it make room for frames that can: only
+        // so many are asked for at a time, and the decode can take longer
+        // than the playhead takes to pass all of them.
+        for (const size_t i : tooNear)
+        {
+            if (i != out.next)
+            {
+                out.declined.push_back(i);
+            }
+        }
+        return out;
     }
 
     std::shared_ptr<std::vector<ftk::MemFile> > Timeline::Private::getMem(
@@ -284,7 +397,8 @@ namespace tl
 
     VideoRequest Timeline::getVideo(
         const OTIO_NS::RationalTime& time,
-        const IOOptions& options)
+        const IOOptions& options,
+        bool skippable)
     {
         FTK_P();
         (p.requestId)++;
@@ -292,6 +406,7 @@ namespace tl
         request->id = p.requestId;
         request->time = time;
         request->options = options;
+        request->skippable = skippable;
         VideoRequest out;
         out.id = p.requestId;
         out.future = request->promise.get_future();
@@ -391,10 +506,11 @@ namespace tl
     void Timeline::setRequestPriority(
         const OTIO_NS::RationalTime& time,
         bool reverse,
-        bool playing)
+        bool playing,
+        double rate)
     {
         FTK_P();
-        const Private::RequestPriority priority{ time, reverse, playing };
+        const Private::RequestPriority priority{ time, reverse, playing, rate };
         {
             std::unique_lock<std::mutex> lock(p.mutex.mutex);
             p.mutex.requestPriority = priority;
@@ -403,6 +519,7 @@ namespace tl
             std::unique_lock<std::mutex> lock(p.readPool.mutex);
             p.readPool.priority = priority;
         }
+        p.pruneReads();
     }
 
     void Timeline::cancelRequests(const std::vector<uint64_t>& ids)
@@ -533,16 +650,24 @@ namespace tl
             // Nearest the playhead first, when there is one to be near: the
             // oldest request is not the most urgent once the playhead has
             // moved on from it. A stable sort, so that requests the same
-            // distance away keep their order.
+            // distance away keep their order. While skipping frames, one that is
+            // not skippable comes before them all: the player asks for
+            // another as each of its own is done, and a request behind
+            // the playhead would never get a turn.
             if (p.mutex.requestPriority.has_value() && p.mutex.videoRequests.size() > 1)
             {
                 const OTIO_NS::RationalTime priorityTime = p.mutex.requestPriority->time;
                 const bool reverse = p.mutex.requestPriority->reverse;
+                const bool playing = p.mutex.requestPriority->playing;
                 p.mutex.videoRequests.sort(
-                    [&priorityTime, reverse](
+                    [&priorityTime, reverse, playing](
                         const std::shared_ptr<Private::PendingVideoRequest>& a,
                         const std::shared_ptr<Private::PendingVideoRequest>& b)
                     {
+                        if (playing && a->skippable != b->skippable)
+                        {
+                            return !a->skippable;
+                        }
                         return
                             getRequestKey(&priorityTime, reverse, a->time) <
                             getRequestKey(&priorityTime, reverse, b->time);
@@ -582,6 +707,9 @@ namespace tl
         // with what the reads return, since nobody is waiting on them.
         if (!cancelledIds.empty())
         {
+            // Sequence frames not yet started are not decoded at all.
+            p.dropReads(cancelledIds);
+
             std::set<std::shared_ptr<IVideoRead> > cancelledReads;
             std::set<std::shared_ptr<IVideoRead> > wantedReads;
             for (const auto& request : p.thread.videoRequestsInProgress)
@@ -638,7 +766,7 @@ namespace tl
                                 {
                                     if (auto otioClip = dynamic_cast<const OTIO_NS::Clip*>(otioItem))
                                     {
-                                        videoLayerData.image = _readVideo(otioClip, requestTime, request->options, &videoLayerData.path, &videoLayerData.read, &videoLayerData.mediaTime);
+                                        videoLayerData.image = _readVideo(otioClip, requestTime, request->options, &videoLayerData.path, &videoLayerData.read, &videoLayerData.mediaTime, request->id, request->skippable);
                                         videoLayerData.bounds = getCanvasBox(
                                             getMediaReferenceBounds(p.mediaReference(otioClip)),
                                             p.options.spatial,
@@ -659,7 +787,7 @@ namespace tl
                                             const auto transitionNeighbors = otioTrack->neighbors_of(otioTransition, &errorStatus);
                                             if (const auto otioClipB = dynamic_cast<OTIO_NS::Clip*>(transitionNeighbors.second.value))
                                             {
-                                                videoLayerData.imageB = _readVideo(otioClipB, requestTime, request->options, &videoLayerData.pathB, &videoLayerData.readB, &videoLayerData.mediaTimeB);
+                                                videoLayerData.imageB = _readVideo(otioClipB, requestTime, request->options, &videoLayerData.pathB, &videoLayerData.readB, &videoLayerData.mediaTimeB, request->id, request->skippable);
                                                 videoLayerData.boundsB = getCanvasBox(
                                                     getMediaReferenceBounds(p.mediaReference(otioClipB)),
                                                     p.options.spatial,
@@ -690,7 +818,7 @@ namespace tl
                                             const auto transitionNeighbors = otioTrack->neighbors_of(otioTransition, &errorStatus);
                                             if (const auto otioClipB = dynamic_cast<OTIO_NS::Clip*>(transitionNeighbors.first.value))
                                             {
-                                                videoLayerData.image = _readVideo(otioClipB, requestTime, request->options, &videoLayerData.path, &videoLayerData.read, &videoLayerData.mediaTime);
+                                                videoLayerData.image = _readVideo(otioClipB, requestTime, request->options, &videoLayerData.path, &videoLayerData.read, &videoLayerData.mediaTime, request->id, request->skippable);
                                                 videoLayerData.bounds = getCanvasBox(
                                                     getMediaReferenceBounds(p.mediaReference(otioClipB)),
                                                     p.options.spatial,
@@ -741,7 +869,9 @@ namespace tl
                                 playhead = Playhead{
                                     mediaTime + (priority->time - request->time).rescaled_to(mediaTime.rate()),
                                     priority->reverse,
-                                    priority->playing };
+                                    // Whether it moves, with every frame
+                                    // played as well.
+                                    priority->playing || priority->rate > 0.0 };
                             }
                             read->setPlayhead(playhead);
                         }
@@ -922,7 +1052,9 @@ namespace tl
                     ftk::setCurrentThreadName(ftk::Format("tl:read{0}").arg(i));
                     while (true)
                     {
-                        ReadPool::Task task;
+                        std::optional<ReadPool::Task> task;
+                        std::vector<ReadPool::Task> declined;
+                        std::optional<RequestPriority> started;
                         {
                             std::unique_lock<std::mutex> lock(readPool.mutex);
                             readPool.cv.wait(
@@ -936,32 +1068,58 @@ namespace tl
                                 // Stopped and drained.
                                 return;
                             }
-                            // The one nearest the playhead, reckoned now rather
-                            // than when it was queued: after a seek the frames
-                            // at the new time are wanted before those queued
-                            // ahead of them. The first, when all are equal.
-                            auto next = readPool.tasks.begin();
-                            if (readPool.priority.has_value())
+                            // Chosen now rather than when it was queued:
+                            // after a seek the frames at the new time are
+                            // wanted before those queued ahead of them.
+                            std::vector<ReadCandidate> candidates;
+                            std::vector<std::list<ReadPool::Task>::iterator> iterators;
+                            for (auto i = readPool.tasks.begin(); i != readPool.tasks.end(); ++i)
                             {
-                                const OTIO_NS::RationalTime* priorityTime = &readPool.priority->time;
-                                const bool reverse = readPool.priority->reverse;
-                                double nextKey = getRequestKey(priorityTime, reverse, next->time);
-                                for (auto i = std::next(next); i != readPool.tasks.end(); ++i)
-                                {
-                                    const double key = getRequestKey(priorityTime, reverse, i->time);
-                                    if (key < nextKey)
-                                    {
-                                        next = i;
-                                        nextKey = key;
-                                    }
-                                }
+                                candidates.push_back({ i->time, i->wasAhead, i->skippable });
+                                iterators.push_back(i);
                             }
-                            task = std::move(*next);
-                            readPool.tasks.erase(next);
+                            started = readPool.priority;
+                            const ReadPick pick = pickRead(
+                                candidates,
+                                started ? &started->time : nullptr,
+                                started && started->reverse,
+                                started && started->playing,
+                                readLead());
+                            for (const size_t i : pick.declined)
+                            {
+                                declined.push_back(std::move(*iterators[i]));
+                                readPool.tasks.erase(iterators[i]);
+                            }
+                            if (pick.next)
+                            {
+                                task = std::move(*iterators[*pick.next]);
+                                readPool.tasks.erase(iterators[*pick.next]);
+                            }
+                        }
+                        // Outside the lock: whoever waits on a frame may run
+                        // at once.
+                        for (auto& i : declined)
+                        {
+                            VideoData data;
+                            data.declined = true;
+                            i.promise.set_value(std::move(data));
+                        }
+                        if (!task)
+                        {
+                            continue;
                         }
                         try
                         {
-                            task.promise.set_value(task.f());
+                            const auto start = std::chrono::steady_clock::now();
+                            VideoData data = task->f();
+                            // A missing frame takes no decoding.
+                            if (!data.missing && !data.heldFrom)
+                            {
+                                const std::chrono::duration<double> seconds =
+                                    std::chrono::steady_clock::now() - start;
+                                measureRead(seconds.count());
+                            }
+                            task->promise.set_value(std::move(data));
                         }
                         catch (const std::exception&)
                         {
@@ -969,7 +1127,7 @@ namespace tl
                             // frame still comes out blank, since videoFrame()
                             // catches this and carries on, but it is counted
                             // and logged instead of going by in silence.
-                            task.promise.set_exception(std::current_exception());
+                            task->promise.set_exception(std::current_exception());
                         }
                     }
                 }));
@@ -1003,13 +1161,108 @@ namespace tl
         readPool.threads.clear();
     }
 
+    void Timeline::Private::dropReads(const std::vector<uint64_t>& requestIds)
+    {
+        std::vector<ReadPool::Task> dropped;
+        {
+            std::unique_lock<std::mutex> lock(readPool.mutex);
+            auto i = readPool.tasks.begin();
+            while (i != readPool.tasks.end())
+            {
+                if (i->requestId &&
+                    std::find(requestIds.begin(), requestIds.end(), i->requestId) != requestIds.end())
+                {
+                    dropped.push_back(std::move(*i));
+                    i = readPool.tasks.erase(i);
+                }
+                else
+                {
+                    ++i;
+                }
+            }
+        }
+        for (auto& task : dropped)
+        {
+            VideoData data;
+            data.declined = true;
+            task.promise.set_value(std::move(data));
+        }
+    }
+
+    void Timeline::Private::pruneReads()
+    {
+        std::vector<ReadPool::Task> declined;
+        {
+            std::unique_lock<std::mutex> lock(readPool.mutex);
+            const std::optional<RequestPriority>& priority = readPool.priority;
+            if (!priority || !priority->playing)
+            {
+                return;
+            }
+            const double skip = getSkip(true, readLead());
+            auto i = readPool.tasks.begin();
+            while (i != readPool.tasks.end())
+            {
+                bool stale = false;
+                if (i->time && i->skippable)
+                {
+                    const double ahead = getAhead(priority->time, priority->reverse, *i->time);
+                    stale = ahead >= 0.0 ? ahead < skip : i->wasAhead;
+                    // One a loop has come to is ahead now, and passed when
+                    // the playhead goes by it.
+                    i->wasAhead |= ahead >= 0.0;
+                }
+                if (stale)
+                {
+                    declined.push_back(std::move(*i));
+                    i = readPool.tasks.erase(i);
+                }
+                else
+                {
+                    ++i;
+                }
+            }
+        }
+        for (auto& task : declined)
+        {
+            VideoData data;
+            data.declined = true;
+            task.promise.set_value(std::move(data));
+        }
+    }
+
+    double Timeline::Private::readLead() const
+    {
+        return readPool.decodeSeconds && readPool.priority ?
+            (*readPool.decodeSeconds * readPool.priority->rate) :
+            0.0;
+    }
+
+    void Timeline::Private::measureRead(double seconds)
+    {
+        // A still served from its cache was not decoded, and would make the
+        // frames of a slow sequence beside it look quick to read.
+        if (seconds < .0001)
+        {
+            return;
+        }
+        std::unique_lock<std::mutex> lock(readPool.mutex);
+        readPool.decodeSeconds = readPool.decodeSeconds ?
+            (*readPool.decodeSeconds * .75 + seconds * .25) :
+            seconds;
+    }
+
     std::future<VideoData> Timeline::Private::submitRead(
         std::function<VideoData()> f,
-        const std::optional<OTIO_NS::RationalTime>& time)
+        const std::optional<OTIO_NS::RationalTime>& time,
+        uint64_t requestId,
+        bool skippable)
     {
         ReadPool::Task task;
         task.f = std::move(f);
         task.time = time;
+        task.requestId = requestId;
+        task.skippable = skippable;
         auto out = task.promise.get_future();
         if (readPool.threads.empty())
         {
@@ -1029,6 +1282,8 @@ namespace tl
             std::unique_lock<std::mutex> lock(readPool.mutex);
             if (!readPool.stopped)
             {
+                task.wasAhead = readPool.priority && task.time &&
+                    getAhead(readPool.priority->time, readPool.priority->reverse, *task.time) >= 0.0;
                 readPool.tasks.push_back(std::move(task));
                 queued = true;
             }
