@@ -590,6 +590,16 @@ namespace tl
 
         void TimelineTest::_options()
         {
+            // One for each core up to eight, then half the cores up to
+            // sixteen.
+            FTK_CHECK(getDefaultReadThreadCount(0) == 1);
+            FTK_CHECK(getDefaultReadThreadCount(1) == 1);
+            FTK_CHECK(getDefaultReadThreadCount(4) == 4);
+            FTK_CHECK(getDefaultReadThreadCount(8) == 8);
+            FTK_CHECK(getDefaultReadThreadCount(16) == 8);
+            FTK_CHECK(getDefaultReadThreadCount(24) == 12);
+            FTK_CHECK(getDefaultReadThreadCount(32) == 16);
+            FTK_CHECK(getDefaultReadThreadCount(128) == 16);
             Options a;
             a.imageSeqAudio = ImageSeqAudio::FileName;
             FTK_CHECK(a == a);

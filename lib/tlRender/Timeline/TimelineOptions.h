@@ -43,8 +43,12 @@ namespace tl
     FTK_ENUM(TL_TIMELINE_API, Spatial);
 
     //! Get the default number of sequence decoding threads: one for each
-    //! core, up to eight.
+    //! core up to eight, and beyond that half the cores, up to sixteen.
     TL_TIMELINE_API size_t getDefaultReadThreadCount();
+
+    //! Get the default number of sequence decoding threads for a machine
+    //! with the given number of cores.
+    TL_TIMELINE_API size_t getDefaultReadThreadCount(size_t cores);
 
     //! Timeline options.
     struct TL_TIMELINE_API_TYPE Options
