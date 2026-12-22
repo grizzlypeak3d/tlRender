@@ -25,6 +25,7 @@
 #include <ftk/Core/Image.h>
 #include <ftk/Core/Path.h>
 
+#include <algorithm>
 #include <cstring>
 #include <sstream>
 
@@ -45,6 +46,7 @@ namespace tl
         {
             _partial();
             _multipart();
+            _dataWindowOutside();
             _enums();
             _util();
             _io();
@@ -559,6 +561,81 @@ namespace tl
                 FTK_CHECK(getDataWindow(tags, data, display));
                 FTK_CHECK(ftk::Box2I(ftk::V2I(1, 2), ftk::V2I(3, 4)) == data);
                 FTK_CHECK(!getDataWindow(ftk::ImageTags(), data, display));
+            }
+        }
+
+        void EXRTest::_dataWindowOutside()
+        {
+            // A data window that lies wholly outside the display window, as
+            // a renderer writes it for an object that has left the frame:
+            // nothing is in view, so the frame reads black.
+            const Imath::Box2i displayWindow(Imath::V2i(0, 0), Imath::V2i(15, 15));
+            const std::vector<std::pair<std::string, Imath::Box2i> > dataWindows =
+            {
+                { "Right", Imath::Box2i(Imath::V2i(32, 0), Imath::V2i(47, 15)) },
+                { "Left", Imath::Box2i(Imath::V2i(-32, 4), Imath::V2i(-17, 11)) },
+                { "Above", Imath::Box2i(Imath::V2i(0, -32), Imath::V2i(15, -17)) },
+                { "Below", Imath::Box2i(Imath::V2i(0, 32), Imath::V2i(15, 47)) },
+                { "Corner", Imath::Box2i(Imath::V2i(32, 32), Imath::V2i(47, 47)) }
+            };
+            auto readSystem = _context->getSystem<ReadSystem>();
+            auto readPlugin = readSystem->getPlugin<exr::ReadPlugin>();
+            for (const auto& i : dataWindows)
+            {
+                const ftk::Path path(ftk::fromFileSystem(
+                    _getTempDir() / ("EXRDataWindow" + i.first + ".exr")));
+                const Imath::Box2i& dataWindow = i.second;
+                try
+                {
+                    Imf::Header header(displayWindow, dataWindow);
+                    header.setType(Imf::SCANLINEIMAGE);
+                    header.compression() = Imf::ZIPS_COMPRESSION;
+                    for (const auto& c : { "R", "G", "B", "A" })
+                    {
+                        header.channels().insert(c, Imf::Channel(Imf::HALF));
+                    }
+                    Imf::MultiPartOutputFile file(path.get().c_str(), &header, 1);
+                    const int w = dataWindow.max.x - dataWindow.min.x + 1;
+                    const int h = dataWindow.max.y - dataWindow.min.y + 1;
+                    // Every channel at 1.0.
+                    std::vector<uint16_t> pixels(w * h * 4, 0x3c00);
+                    Imf::FrameBuffer frameBuffer;
+                    const char* names[] = { "R", "G", "B", "A" };
+                    for (size_t c = 0; c < 4; ++c)
+                    {
+                        // The slice is addressed from pixel (0, 0).
+                        frameBuffer.insert(names[c], Imf::Slice(
+                            Imf::HALF,
+                            reinterpret_cast<char*>(
+                                pixels.data() + c -
+                                (dataWindow.min.x + dataWindow.min.y * w) * 4),
+                            sizeof(uint16_t) * 4,
+                            sizeof(uint16_t) * 4 * w));
+                    }
+                    Imf::OutputPart part(file, 0);
+                    part.setFrameBuffer(frameBuffer);
+                    part.writePixels(h);
+                }
+                catch (const std::exception& e)
+                {
+                    _error(e.what());
+                    return;
+                }
+
+                _print(ftk::Format("Data window: {0}").arg(i.first));
+                auto decode = readPlugin->decode();
+                const auto videoData = decode->readVideo(
+                    path.get(), nullptr, OTIO_NS::RationalTime(0.0, 24.0), {});
+                FTK_CHECK(videoData.image);
+                if (videoData.image)
+                {
+                    FTK_CHECK(ftk::Size2I(16, 16) == videoData.image->getSize());
+                    const uint8_t* data = videoData.image->getData();
+                    FTK_CHECK(std::all_of(
+                        data,
+                        data + videoData.image->getByteCount(),
+                        [](uint8_t value) { return 0 == value; }));
+                }
             }
         }
 
