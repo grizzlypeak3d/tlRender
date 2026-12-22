@@ -256,10 +256,18 @@ namespace tl
         // Only a single file repeats. The options are part of the key because
         // they choose what is decoded, a layer among several for one.
         const bool reuse = _path.getNum().empty();
+        // A still is read once, so it is read whole. How it is decoded does
+        // not change the image.
+        IOOptions key;
+        IOOptions whole;
         if (reuse)
         {
+            whole = options;
+            whole.erase("SeqIO/LineStep");
+            key = whole;
+            key.erase("SeqIO/Parallel");
             std::unique_lock<std::mutex> lock(_cacheMutex);
-            if (_cacheImage && name == _cacheName && options == _cacheOptions)
+            if (_cacheImage && name == _cacheName && key == _cacheOptions)
             {
                 // The time is the frame being asked for rather than the one
                 // the image was decoded for: the picture is the same, where
@@ -267,12 +275,13 @@ namespace tl
                 return VideoData(time, _cacheLayer, _cacheImage);
             }
         }
-        VideoData out = _decode->readVideo(name, mem, time, options);
+        VideoData out = _decode->readVideo(
+            name, mem, time, reuse ? whole : options);
         if (reuse && out.image)
         {
             std::unique_lock<std::mutex> lock(_cacheMutex);
             _cacheName = name;
-            _cacheOptions = options;
+            _cacheOptions = key;
             _cacheLayer = out.layer;
             _cacheImage = out.image;
         }

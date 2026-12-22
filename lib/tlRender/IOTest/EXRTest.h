@@ -52,6 +52,9 @@ namespace tl
             void _util();
             void _io();
             void _partial();
+            void _dataWindowOutside();
+            void _parallel();
+            void _lineStep();
         };
     }
 }

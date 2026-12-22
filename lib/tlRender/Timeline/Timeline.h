@@ -290,10 +290,19 @@ namespace tl
         //! \name Video and Audio
         ///@{
 
-        //! Get video.
+        //! Get video. "skippable" says an image sequence frame may be given
+        //! up on while playing, when it cannot be read before the playhead
+        //! passes it: it then resolves with VideoData::declined set and no
+        //! image. The player asks that way, and asks again if it needs to; a
+        //! caller that asks once, for a still or a preview, leaves it false.
+        //! While playing and skipping frames (not with every frame played),
+        //! such a request is also served before the skippable ones, for movies
+        //! as for sequences. Movie readers give up on frames the playhead has
+        //! passed either way.
         TL_TIMELINE_API VideoRequest getVideo(
             const OTIO_NS::RationalTime&,
-            const IOOptions& = IOOptions());
+            const IOOptions& = IOOptions(),
+            bool skippable = false);
 
         //! Get audio.
         TL_TIMELINE_API AudioRequest getAudio(
@@ -308,11 +317,19 @@ namespace tl
         //! first; those behind it after, in order of time. Without it they
         //! are served in the order they were made. The readers hear it too,
         //! and while the playhead is moving decode what can still reach the
-        //! screen; see IVideoRead::setPlayhead().
+        //! screen; see IVideoRead::setPlayhead(). "rate" is how many frames
+        //! a second the playhead moves while playing, which image sequences
+        //! use to skip the frames they cannot decode in time. It is zero when
+        //! the playhead stands still: the frame there is then decoded with
+        //! more than one thread.
+        //! Sequence frames are only given up on for requests made as
+        //! skippable, and while "playing" is set the other requests are
+        //! served before those; see getVideo().
         TL_TIMELINE_API void setRequestPriority(
             const OTIO_NS::RationalTime&,
             bool reverse = false,
-            bool playing = false);
+            bool playing = false,
+            double rate = 0.0);
 
         //! Close the readers, which hold the decoders and what they have
         //! decoded. The next read opens them again, while the timeline
@@ -389,7 +406,9 @@ namespace tl
             const IOOptions&,
             std::string* path = nullptr,
             std::shared_ptr<IVideoRead>* read = nullptr,
-            OTIO_NS::RationalTime* mediaTime = nullptr);
+            OTIO_NS::RationalTime* mediaTime = nullptr,
+            uint64_t requestId = 0,
+            bool skippable = false);
         std::future<AudioData> _readAudio(
             const OTIO_NS::Clip*,
             const OTIO_NS::TimeRange&,
