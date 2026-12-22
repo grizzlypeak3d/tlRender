@@ -295,8 +295,10 @@ namespace tl
         //! passes it: it then resolves with VideoData::declined set and no
         //! image. The player asks that way, and asks again if it needs to; a
         //! caller that asks once, for a still or a preview, leaves it false.
-        //! Movie readers give up on frames the playhead has passed either
-        //! way.
+        //! While playing and skipping frames (not with every frame played),
+        //! such a request is also served before the skippable ones, for movies
+        //! as for sequences. Movie readers give up on frames the playhead has
+        //! passed either way.
         TL_TIMELINE_API VideoRequest getVideo(
             const OTIO_NS::RationalTime&,
             const IOOptions& = IOOptions(),
@@ -320,7 +322,8 @@ namespace tl
         //! use to skip the frames they cannot decode in time. It is zero when
         //! the playhead stands still.
         //! Sequence frames are only given up on for requests made as
-        //! skippable; see getVideo().
+        //! skippable, and while "playing" is set the other requests are
+        //! served before those; see getVideo().
         TL_TIMELINE_API void setRequestPriority(
             const OTIO_NS::RationalTime&,
             bool reverse = false,
