@@ -24,6 +24,7 @@ namespace tl
 
         private:
             void _multipart();
+            void _dataWindowOutside();
 
             // Members rather than free helpers so they can report a
             // failed check, which goes through the test.
