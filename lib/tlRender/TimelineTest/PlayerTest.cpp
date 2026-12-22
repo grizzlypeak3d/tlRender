@@ -1565,14 +1565,20 @@ namespace tl
                 player->setPlayback(Playback::Forward);
                 const auto t = std::chrono::steady_clock::now();
                 VideoRequest still;
+                VideoRequest preview;
                 while (std::chrono::steady_clock::now() - t < std::chrono::seconds(4))
                 {
-                    // Asked for once, as for a still, at the frame the
-                    // playhead is on: not one the player may give up.
+                    // Asked for once each, as for a still at the frame the
+                    // playhead is on and for a preview behind it: not ones
+                    // the player may give up, nor ones that wait for
+                    // playback to end.
                     if (!still.future.valid() &&
                         std::chrono::steady_clock::now() - t > std::chrono::seconds(2))
                     {
-                        still = timeline->getVideo(player->getCurrentTime());
+                        const OTIO_NS::RationalTime time = player->getCurrentTime();
+                        still = timeline->getVideo(time);
+                        preview = timeline->getVideo(
+                            time - OTIO_NS::RationalTime(20.0, time.rate()));
                     }
                     // The first second is not counted: the player has yet to
                     // find out how long a frame takes.
@@ -1584,13 +1590,16 @@ namespace tl
                 _print(ftk::Format("Slow sequence: {0} frames shown").arg(shown.size()));
                 // Without skipping ahead none arrive in time to be shown.
                 FTK_CHECK(shown.size() >= 5);
-                const bool arrived = still.future.valid() &&
-                    std::future_status::ready == still.future.wait_for(std::chrono::seconds(0));
-                FTK_CHECK(arrived);
-                if (arrived)
+                for (VideoRequest* request : { &still, &preview })
                 {
-                    const VideoFrame frame = still.future.get();
-                    FTK_CHECK(!frame.layers.empty() && frame.layers[0].image);
+                    const bool arrived = request->future.valid() &&
+                        std::future_status::ready == request->future.wait_for(std::chrono::seconds(0));
+                    FTK_CHECK(arrived);
+                    if (arrived)
+                    {
+                        const VideoFrame frame = request->future.get();
+                        FTK_CHECK(!frame.layers.empty() && frame.layers[0].image);
+                    }
                 }
             }
             readSystem->removePlugin(plugin);

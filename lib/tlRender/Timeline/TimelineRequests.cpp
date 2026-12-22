@@ -650,16 +650,24 @@ namespace tl
             // Nearest the playhead first, when there is one to be near: the
             // oldest request is not the most urgent once the playhead has
             // moved on from it. A stable sort, so that requests the same
-            // distance away keep their order.
+            // distance away keep their order. While skipping frames, one that is
+            // not skippable comes before them all: the player asks for
+            // another as each of its own is done, and a request behind
+            // the playhead would never get a turn.
             if (p.mutex.requestPriority.has_value() && p.mutex.videoRequests.size() > 1)
             {
                 const OTIO_NS::RationalTime priorityTime = p.mutex.requestPriority->time;
                 const bool reverse = p.mutex.requestPriority->reverse;
+                const bool playing = p.mutex.requestPriority->playing;
                 p.mutex.videoRequests.sort(
-                    [&priorityTime, reverse](
+                    [&priorityTime, reverse, playing](
                         const std::shared_ptr<Private::PendingVideoRequest>& a,
                         const std::shared_ptr<Private::PendingVideoRequest>& b)
                     {
+                        if (playing && a->skippable != b->skippable)
+                        {
+                            return !a->skippable;
+                        }
                         return
                             getRequestKey(&priorityTime, reverse, a->time) <
                             getRequestKey(&priorityTime, reverse, b->time);
