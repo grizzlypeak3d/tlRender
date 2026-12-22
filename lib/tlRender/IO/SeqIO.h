@@ -57,6 +57,13 @@ namespace tl
         double        defaultSpeed  = 24.0;
         //! What to do about a frame the sequence does not have.
         MissingFrames missingFrames = MissingFrames::Error;
+        //! Read every Nth scan line of an OpenEXR file and repeat it over
+        //! the ones left out, so that frames decode faster; 1 reads them all.
+        //! Only files with one scan line to a compressed block -- None, RLE,
+        //! and ZIPS -- are read this way. The image keeps its size. A frame
+        //! read while the playhead stands on it is read whole, as is a
+        //! still; frames already cached are shown as they were read.
+        int lineStep = 1;
 
         bool operator == (const SeqOptions&) const = default;
     };

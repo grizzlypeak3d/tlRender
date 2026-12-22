@@ -52,6 +52,7 @@ namespace tl
         {
             _partial();
             _parallel();
+            _lineStep();
             _multipart();
             _dataWindowOutside();
             _enums();
@@ -933,6 +934,170 @@ namespace tl
             }
             _print(ftk::Format("Parallel EXR decoding: {0} layers compared").arg(count));
             Imf::setGlobalThreadCount(threadCount);
+            std::filesystem::remove_all(dir);
+        }
+
+        void EXRTest::_lineStep()
+        {
+            // Every Nth line, repeated over the lines left out, where each
+            // line is a block of its own; the whole frame otherwise.
+            auto readSystem = _context->getSystem<ReadSystem>();
+            auto decode = readSystem->getPlugin<exr::ReadPlugin>()->decode();
+            const std::filesystem::path dir = _getTempDir() / "EXRLineStep";
+            std::filesystem::create_directories(dir);
+            int file = 0;
+            const auto next = [&dir, &file]
+            {
+                return ftk::fromFileSystem(
+                    dir / ("LineStep" + std::to_string(file++) + ".exr"));
+            };
+            const auto read = [&decode](const std::string& fileName, const IOOptions& options)
+            {
+                return decode->readVideo(
+                    fileName, nullptr, OTIO_NS::RationalTime(0.0, 24.0), options).image;
+            };
+
+            // A height that leaves the last step short.
+            const int w = 64;
+            const int h = 101;
+            const Imath::Box2i full(Imath::V2i(0, 0), Imath::V2i(w - 1, h - 1));
+            const Imath::Box2i over(Imath::V2i(-10, -10), Imath::V2i(w + 9, h + 9));
+            const Imath::Box2i crop(Imath::V2i(7, 13), Imath::V2i(w - 20, h - 30));
+            int count = 0;
+            try
+            {
+                std::vector<Part> parts;
+                for (const auto compression :
+                    {
+                        Imf::NO_COMPRESSION,
+                        Imf::RLE_COMPRESSION,
+                        Imf::ZIPS_COMPRESSION,
+                        Imf::ZIP_COMPRESSION,
+                        Imf::PIZ_COMPRESSION,
+                        Imf::DWAA_COMPRESSION
+                    })
+                {
+                    for (const auto& dataWindow : { full, over, crop })
+                    {
+                        Part part;
+                        part.compression = compression;
+                        part.displayWindow = full;
+                        part.dataWindow = dataWindow;
+                        parts.push_back(part);
+                        part.channels = { "R", "G", "B", "A" };
+                        parts.push_back(part);
+                    }
+                }
+                {
+                    Part part;
+                    part.compression = Imf::ZIPS_COMPRESSION;
+                    part.displayWindow = full;
+                    part.dataWindow = full;
+                    part.tiled = true;
+                    parts.push_back(part);
+                }
+
+                for (const auto& part : parts)
+                {
+                    const std::string fileName = next();
+                    writeParts(fileName, { part });
+                    const auto whole = read(fileName, IOOptions());
+                    const bool stepped = !part.tiled &&
+                        (Imf::NO_COMPRESSION == part.compression ||
+                            Imf::RLE_COMPRESSION == part.compression ||
+                            Imf::ZIPS_COMPRESSION == part.compression);
+                    for (const int step : { 2, 4 })
+                    {
+                        IOOptions options;
+                        options["SeqIO/LineStep"] = std::to_string(step);
+                        const auto image = read(fileName, options);
+                        const ftk::ImageInfo& info = image->getInfo();
+                        FTK_CHECK(info == whole->getInfo());
+                        const bool planar = ftk::ImageType::RGB_F16_P == info.type;
+                        const size_t planes = planar ? 3 : 1;
+                        const size_t row = static_cast<size_t>(w) *
+                            (planar ? 1 : ftk::getChannelCount(info.type)) *
+                            ftk::getBitDepth(info.type) / 8;
+                        const int top = std::max(part.dataWindow.min.y, 0);
+                        const int bottom = std::min(part.dataWindow.max.y, h - 1);
+                        bool same = true;
+                        for (size_t p = 0; p < planes; ++p)
+                        {
+                            for (int y = 0; y < h; ++y)
+                            {
+                                const int from = stepped && y >= top && y <= bottom ?
+                                    top + (y - top) / step * step :
+                                    y;
+                                same = same && 0 == std::memcmp(
+                                    image->getData() + (p * h + y) * row,
+                                    whole->getData() + (p * h + from) * row,
+                                    row);
+                            }
+                        }
+                        FTK_CHECK(same);
+
+                        // A frame that is waited for is read whole.
+                        options["SeqIO/Parallel"] = "1";
+                        FTK_CHECK(0 == std::memcmp(
+                            read(fileName, options)->getData(),
+                            whole->getData(),
+                            whole->getByteCount()));
+                        ++count;
+                    }
+
+                    // Cut short, as a file still being written is: what reads
+                    // whole also reads by steps.
+                    std::vector<uint8_t> bytes;
+                    {
+                        auto io = ftk::FileIO::create(fileName, ftk::FileMode::Read);
+                        bytes.resize(io->getSize());
+                        io->read(bytes.data(), bytes.size());
+                    }
+                    const std::string cutName = next();
+                    {
+                        auto io = ftk::FileIO::create(cutName, ftk::FileMode::Write);
+                        io->write(bytes.data(), bytes.size() * 2 / 3);
+                    }
+                    bool cutReads = true;
+                    try
+                    {
+                        read(cutName, IOOptions());
+                    }
+                    catch (const std::exception&)
+                    {
+                        cutReads = false;
+                    }
+                    if (cutReads)
+                    {
+                        IOOptions options;
+                        options["SeqIO/LineStep"] = "4";
+                        FTK_CHECK(read(cutName, options));
+                    }
+                }
+
+                // A still is read once, and whole.
+                {
+                    Part part;
+                    part.compression = Imf::ZIPS_COMPRESSION;
+                    part.displayWindow = full;
+                    part.dataWindow = full;
+                    const std::string fileName = ftk::fromFileSystem(dir / "Still.exr");
+                    writeParts(fileName, { part });
+                    auto seq = SeqDecode::create(ftk::Path(fileName), {}, decode);
+                    IOOptions options;
+                    options["SeqIO/LineStep"] = "4";
+                    const auto image = seq->readVideo(
+                        OTIO_NS::RationalTime(0.0, 24.0), options).image;
+                    const auto whole = read(fileName, IOOptions());
+                    FTK_CHECK(0 == std::memcmp(
+                        image->getData(), whole->getData(), whole->getByteCount()));
+                }
+            }
+            catch (const std::exception& e)
+            {
+                _error(e.what());
+            }
+            _print(ftk::Format("EXR line steps: {0} reads compared").arg(count));
             std::filesystem::remove_all(dir);
         }
 

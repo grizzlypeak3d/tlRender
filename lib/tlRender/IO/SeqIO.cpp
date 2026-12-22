@@ -37,6 +37,9 @@ namespace tl
         IOOptions out;
         out["SeqIO/DefaultSpeed"] = ftk::Format("{0}").arg(value.defaultSpeed);
         out["SeqIO/MissingFrames"] = to_string(value.missingFrames);
+        // Given when it is one as well, so that it replaces what the media
+        // was opened with.
+        out["SeqIO/LineStep"] = ftk::Format("{0}").arg(value.lineStep);
         return out;
     }
 
@@ -54,6 +57,7 @@ namespace tl
     {
         json["DefaultSpeed"] = value.defaultSpeed;
         json["MissingFrames"] = to_string(value.missingFrames);
+        json["LineStep"] = value.lineStep;
     }
 
     void from_json(const nlohmann::json& json, SeqOptions& value)
@@ -65,6 +69,10 @@ namespace tl
         if (const auto i = json.find("MissingFrames"); i != json.end())
         {
             from_string(i->get<std::string>(), value.missingFrames);
+        }
+        if (const auto i = json.find("LineStep"); i != json.end())
+        {
+            i->get_to(value.lineStep);
         }
     }
 }

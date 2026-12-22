@@ -12,6 +12,7 @@
 #include <ImfMultiPartInputFile.h>
 #include <ImfThreading.h>
 
+#include <algorithm>
 #include <array>
 #include <cstring>
 #include <sstream>
@@ -474,6 +475,23 @@ namespace tl
                             tags["Part"] = ftk::Format("{0}").arg(_layers[layer].part);
                         }
                         out.image->setTags(tags);
+
+                        // Leaving lines out saves decoding only where each
+                        // line is a compressed block of its own. A frame that
+                        // is waited for is read whole.
+                        int lineStep = 1;
+                        const Imf::Compression compression = imfHeader.compression();
+                        if (const auto i = options.find("SeqIO/LineStep");
+                            i != options.end() &&
+                            !options.count("SeqIO/Parallel") &&
+                            !imfHeader.hasTileDescription() &&
+                            (Imf::NO_COMPRESSION == compression ||
+                                Imf::RLE_COMPRESSION == compression ||
+                                Imf::ZIPS_COMPRESSION == compression))
+                        {
+                            lineStep = std::clamp(std::atoi(i->second.c_str()), 1, 16);
+                        }
+
                         const int channels = ftk::getChannelCount(imageInfo.type);
                         const int channelByteCount = ftk::getBitDepth(imageInfo.type) / 8;
                         const int cb = channels * channelByteCount;
@@ -522,6 +540,13 @@ namespace tl
                                         0.F));
                             }
                             imfPart.setFrameBuffer(frameBuffer);
+                            if (lineStep > 1)
+                            {
+                                _readStepped(
+                                    imfPart, displayWindow, lineStep,
+                                    out.image, imageInfo);
+                                return out;
+                            }
                             try
                             {
                                 imfPart.readPixels(
@@ -584,22 +609,28 @@ namespace tl
                                     std::memset(p, 0, size);
                                     p += size;
                                     size = intersectedWindow.w() * cb;
-                                    try
+                                    // Between the lines read, the buffer
+                                    // still holds the last of them.
+                                    if (0 == (y - intersectedWindow.min.y) % lineStep)
                                     {
-                                        imfPart.readPixels(y, y);
-                                    }
-                                    catch (const std::exception&)
-                                    {
-                                        // See the other branch: what is there
-                                        // is kept, but a file with nothing
-                                        // readable in it is an error.
-                                        if (!anyRead)
+                                        try
                                         {
-                                            throw;
+                                            imfPart.readPixels(y, y);
                                         }
-                                        break;
+                                        catch (const std::exception&)
+                                        {
+                                            // See the other branch: what is
+                                            // there is kept, but a file with
+                                            // nothing readable in it is an
+                                            // error.
+                                            if (!anyRead)
+                                            {
+                                                throw;
+                                            }
+                                            break;
+                                        }
+                                        anyRead = true;
                                     }
-                                    anyRead = true;
                                     std::memcpy(
                                         p,
                                         buf.data() + std::max(displayWindow.min.x - dataWindow.min.x, 0) * cb,
@@ -645,6 +676,55 @@ namespace tl
                         }
                     }
                     return y;
+                }
+
+                //! Read every "step"th line of the frame buffer, which is the
+                //! image's, and repeat it over the lines left out. Lines from
+                //! the first that does not read are blanked, and a file with
+                //! none to read is an error.
+                static void _readStepped(
+                    Imf::InputPart& imfPart,
+                    const ftk::Box2I& displayWindow,
+                    int step,
+                    const std::shared_ptr<ftk::Image>& image,
+                    const ftk::ImageInfo& info)
+                {
+                    const int channels = ftk::getChannelCount(info.type);
+                    const int depth = ftk::getBitDepth(info.type) / 8;
+                    const bool planar = ftk::ImageType::RGB_F16_P == info.type;
+                    const size_t planes = planar ? channels : 1;
+                    const size_t row = static_cast<size_t>(info.size.w) *
+                        (planar ? 1 : channels) * depth;
+                    const size_t plane = row * info.size.h;
+                    uint8_t* data = image->getData();
+                    for (int y = displayWindow.min.y; y <= displayWindow.max.y; y += step)
+                    {
+                        try
+                        {
+                            imfPart.readPixels(y, y);
+                        }
+                        catch (const std::exception&)
+                        {
+                            if (displayWindow.min.y == y)
+                            {
+                                throw;
+                            }
+                            _blankFrom(image, displayWindow, y, info);
+                            return;
+                        }
+                        const size_t from = y - displayWindow.min.y;
+                        for (int i = y + 1; i < y + step && i <= displayWindow.max.y; ++i)
+                        {
+                            const size_t to = i - displayWindow.min.y;
+                            for (size_t p = 0; p < planes; ++p)
+                            {
+                                std::memcpy(
+                                    data + p * plane + to * row,
+                                    data + p * plane + from * row,
+                                    row);
+                            }
+                        }
+                    }
                 }
 
                 //! Read a data window that is not the display window in one

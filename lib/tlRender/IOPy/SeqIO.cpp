@@ -38,6 +38,7 @@ namespace tl
                 .def(nb::init())
                 .def_rw("defaultSpeed", &SeqOptions::defaultSpeed)
                 .def_rw("missingFrames", &SeqOptions::missingFrames)
+                .def_rw("lineStep", &SeqOptions::lineStep)
                 .def(nanobind::self == nanobind::self)
                 .def(nanobind::self != nanobind::self);
         }
