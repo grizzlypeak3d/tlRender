@@ -37,6 +37,9 @@ namespace tl
             void _paced();
             void _pausedFrame();
             void _pacedSwitch();
+            void _slowSeq();
+            void _slowSeqSeek();
+            void _parallelReads();
         };
     }
 }

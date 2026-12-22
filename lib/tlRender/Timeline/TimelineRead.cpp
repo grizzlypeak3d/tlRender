@@ -330,7 +330,9 @@ namespace tl
         const IOOptions& options,
         std::string* path,
         std::shared_ptr<IVideoRead>* readOut,
-        OTIO_NS::RationalTime* mediaTimeOut)
+        OTIO_NS::RationalTime* mediaTimeOut,
+        uint64_t requestId,
+        bool skippable)
     {
         FTK_P();
         std::future<VideoData> out;
@@ -385,11 +387,19 @@ namespace tl
             }
             out = seq ?
                 p.submitRead(
-                    [seq, mediaTime, optionsMerged]
+                    [seq, mediaTime, optionsMerged](bool parallel)
                     {
-                        return seq->readVideo(mediaTime, optionsMerged);
+                        if (!parallel)
+                        {
+                            return seq->readVideo(mediaTime, optionsMerged);
+                        }
+                        IOOptions parallelOptions = optionsMerged;
+                        parallelOptions["SeqIO/Parallel"] = "1";
+                        return seq->readVideo(mediaTime, parallelOptions);
                     },
-                    time + p.timeRange.start_time()) :
+                    time + p.timeRange.start_time(),
+                    requestId,
+                    skippable) :
                 read->readVideo(mediaTime, optionsMerged);
         }
         return out;

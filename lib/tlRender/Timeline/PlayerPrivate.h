@@ -46,6 +46,11 @@ namespace tl
         OTIO_NS::RationalTime loopPlayback(const OTIO_NS::RationalTime&, bool& looped);
 
         void clearRequests();
+        //! Whether frames that cannot be shown in time are skipped.
+        bool isSkipping() const;
+        //! How many frames a time is ahead of the current time, in the
+        //! direction of the cache.
+        double getAhead(const OTIO_NS::RationalTime&) const;
         //! Cancel the requests outside the cache window and keep the rest.
         void pruneRequests();
         void clearCache();
@@ -216,6 +221,8 @@ namespace tl
             //! Whether the clock is running: playing and not held for the
             //! cache; see IVideoRead::setPlayhead().
             bool playing = false;
+            //! Frames a second the clock runs at.
+            double speed = 0.0;
             OTIO_NS::RationalTime currentTime;
             OTIO_NS::TimeRange inOutRange;
             std::vector<std::shared_ptr<Timeline> > compare;
@@ -291,6 +298,11 @@ namespace tl
             std::optional<OTIO_NS::RationalTime> requestPriorityTime;
             CacheDir requestPriorityDir = CacheDir::Forward;
             bool requestPriorityPlaying = false;
+            double requestPrioritySpeed = 0.0;
+            //! Frames ahead that a reader declined as too near to be
+            //! decoded in time, with how far ahead they were. They are not
+            //! asked for again until the playhead has passed them.
+            std::map<OTIO_NS::RationalTime, double> declined;
             std::thread thread;
         };
         Thread thread;

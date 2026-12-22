@@ -75,7 +75,9 @@ namespace tl
                 tags[i.first] = i.second;
             }
             writeTags(tags, SeqOptions().defaultSpeed, header);
-            Imf::RgbaOutputFile f(fileName.c_str(), header);
+            // No threads of OpenEXR's own: see setThreadCount().
+            Imf::RgbaOutputFile f(
+                fileName.c_str(), header, Imf::WRITE_RGBA, 0);
             const size_t scanlineSize = static_cast<size_t>(info.size.w) * 4 * 2;
             const uint8_t* p = image->getData() + (info.size.h - 1) * scanlineSize;
             f.setFrameBuffer(reinterpret_cast<const Imf::Rgba*>(p), 1, -info.size.w);
