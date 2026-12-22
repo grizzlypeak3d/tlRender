@@ -1047,6 +1047,7 @@ namespace tl
                         std::optional<ReadPool::Task> task;
                         std::vector<ReadPool::Task> declined;
                         std::optional<RequestPriority> started;
+                        bool parallel = false;
                         {
                             std::unique_lock<std::mutex> lock(readPool.mutex);
                             readPool.cv.wait(
@@ -1086,6 +1087,15 @@ namespace tl
                             {
                                 task = std::move(*iterators[*pick.next]);
                                 readPool.tasks.erase(iterators[*pick.next]);
+
+                                // The frame at a playhead standing still is
+                                // the one being waited for.
+                                parallel = started && !started->playing &&
+                                    0.0 == started->rate && task->time &&
+                                    std::abs(getAhead(
+                                        started->time,
+                                        started->reverse,
+                                        *task->time)) < .5;
                             }
                         }
                         // Outside the lock: whoever waits on a frame may run
@@ -1103,9 +1113,11 @@ namespace tl
                         try
                         {
                             const auto start = std::chrono::steady_clock::now();
-                            VideoData data = task->f();
-                            // A missing frame takes no decoding.
-                            if (!data.missing && !data.heldFrom)
+                            VideoData data = task->f(parallel);
+                            // A missing frame takes no decoding, and one
+                            // decoded in parallel says nothing about the time
+                            // the others take.
+                            if (!parallel && !data.missing && !data.heldFrom)
                             {
                                 const std::chrono::duration<double> seconds =
                                     std::chrono::steady_clock::now() - start;
@@ -1245,7 +1257,7 @@ namespace tl
     }
 
     std::future<VideoData> Timeline::Private::submitRead(
-        std::function<VideoData()> f,
+        std::function<VideoData(bool)> f,
         const std::optional<OTIO_NS::RationalTime>& time,
         uint64_t requestId,
         bool skippable)
@@ -1261,7 +1273,7 @@ namespace tl
             // No pool: the caller is the worker.
             try
             {
-                task.promise.set_value(task.f());
+                task.promise.set_value(task.f(false));
             }
             catch (const std::exception&)
             {

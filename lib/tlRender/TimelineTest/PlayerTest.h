@@ -39,6 +39,7 @@ namespace tl
             void _pacedSwitch();
             void _slowSeq();
             void _slowSeqSeek();
+            void _parallelReads();
         };
     }
 }

@@ -69,13 +69,24 @@ namespace tl
                 context->getSystem<System>()->tick();
             }
 
+            // The frames a SlowDecode was asked for, and whether each was
+            // to be decoded in parallel.
+            struct ReadLog
+            {
+                std::mutex mutex;
+                std::vector<std::pair<double, bool> > reads;
+            };
+
             // A sequence that takes a while to decode, for _slowSeq() and
             // _slowSeqSeek().
             class SlowDecode : public IDecode
             {
             public:
-                explicit SlowDecode(std::chrono::milliseconds time) :
-                    _time(time)
+                explicit SlowDecode(
+                    std::chrono::milliseconds time,
+                    const std::shared_ptr<ReadLog>& log = nullptr) :
+                    _time(time),
+                    _log(log)
                 {}
 
                 IOInfo getInfo(
@@ -91,8 +102,15 @@ namespace tl
                     const std::string&,
                     const ftk::MemFile*,
                     const OTIO_NS::RationalTime& time,
-                    const IOOptions&) override
+                    const IOOptions& options) override
                 {
+                    if (_log)
+                    {
+                        const auto i = options.find("SeqIO/Parallel");
+                        std::unique_lock<std::mutex> lock(_log->mutex);
+                        _log->reads.push_back(
+                            { time.value(), i != options.end() && "1" == i->second });
+                    }
                     ftk::sleep(_time);
                     return VideoData(
                         time,
@@ -102,6 +120,7 @@ namespace tl
 
             private:
                 std::chrono::milliseconds _time;
+                std::shared_ptr<ReadLog> _log;
             };
 
             class SlowPlugin : public IReadPlugin
@@ -109,21 +128,24 @@ namespace tl
             public:
                 static std::shared_ptr<SlowPlugin> create(
                     std::chrono::milliseconds time,
-                    const std::shared_ptr<ftk::LogSystem>& logSystem)
+                    const std::shared_ptr<ftk::LogSystem>& logSystem,
+                    const std::shared_ptr<ReadLog>& log = nullptr)
                 {
                     auto out = std::make_shared<SlowPlugin>();
                     out->_time = time;
+                    out->_log = log;
                     out->_init("Slow", { { ".slowseq", FileType::Seq } }, logSystem);
                     return out;
                 }
 
                 std::shared_ptr<IDecode> decode(const IOOptions&) override
                 {
-                    return std::make_shared<SlowDecode>(_time);
+                    return std::make_shared<SlowDecode>(_time, _log);
                 }
 
             private:
                 std::chrono::milliseconds _time;
+                std::shared_ptr<ReadLog> _log;
             };
 
             // Empty files to stand for the frames of a SlowDecode sequence,
@@ -169,6 +191,7 @@ namespace tl
             _pacedSwitch();
             _slowSeq();
             _slowSeqSeek();
+            _parallelReads();
         }
 
         void PlayerTest::_enums()
@@ -1569,6 +1592,112 @@ namespace tl
                     const VideoFrame frame = still.future.get();
                     FTK_CHECK(!frame.layers.empty() && frame.layers[0].image);
                 }
+            }
+            readSystem->removePlugin(plugin);
+            std::filesystem::remove_all(dir);
+        }
+
+        void PlayerTest::_parallelReads()
+        {
+            // Only the frame at a playhead standing still is decoded in
+            // parallel: not the frames read ahead of it, and none while
+            // playing.
+            const std::filesystem::path dir = _getTempDir() / "ParallelReads";
+            const ftk::Path path = slowSequence(dir, 400);
+            auto readSystem = _context->getSystem<ReadSystem>();
+            auto log = std::make_shared<ReadLog>();
+            auto plugin = SlowPlugin::create(
+                std::chrono::milliseconds(10),
+                _context->getLogSystem(),
+                log);
+            readSystem->addPlugin(plugin);
+            {
+                Options options;
+                options.readThreadCount = 2;
+                auto timeline = Timeline::create(_context, path, options);
+                auto player = Player::create(_context, timeline);
+                PlayerCacheOptions cacheOptions;
+                cacheOptions.videoGB = 32.F *
+                    player->getIOInfo().video[0].getByteCount() / ftk::gigabyte;
+                player->setCacheOptions(cacheOptions);
+
+                const auto run = [this](std::chrono::milliseconds duration)
+                {
+                    const auto t = std::chrono::steady_clock::now();
+                    while (std::chrono::steady_clock::now() - t < duration)
+                    {
+                        _context->tick();
+                        ftk::sleep(std::chrono::milliseconds(5));
+                    }
+                };
+                const auto take = [&log]
+                {
+                    std::unique_lock<std::mutex> lock(log->mutex);
+                    std::set<double> parallel;
+                    for (const auto& i : log->reads)
+                    {
+                        if (i.second)
+                        {
+                            parallel.insert(i.first);
+                        }
+                    }
+                    log->reads.clear();
+                    return parallel;
+                };
+
+                run(std::chrono::milliseconds(500));
+                const std::set<double> first = take();
+                FTK_CHECK(1 == first.size());
+
+                player->seek(
+                    player->getCurrentTime() +
+                    OTIO_NS::RationalTime(200.0, player->getTimeRange().duration().rate()));
+                run(std::chrono::milliseconds(500));
+                const std::set<double> second = take();
+                FTK_CHECK(1 == second.size());
+                if (1 == first.size() && 1 == second.size())
+                {
+                    FTK_CHECK(*second.begin() == *first.begin() + 200.0);
+                }
+
+                // A timeline added to the comparison is told where the
+                // playhead stands: its frame there and the first one's are
+                // both decoded in parallel.
+                player->setCompare({ Timeline::create(_context, path, options) });
+                run(std::chrono::milliseconds(500));
+                {
+                    std::unique_lock<std::mutex> lock(log->mutex);
+                    size_t parallel = 0;
+                    for (const auto& i : log->reads)
+                    {
+                        parallel += i.second ? 1 : 0;
+                    }
+                    FTK_CHECK(2 == parallel);
+                    log->reads.clear();
+                }
+                player->setCompare({});
+                run(std::chrono::milliseconds(500));
+                take();
+
+                player->setPlayback(Playback::Forward);
+                run(std::chrono::milliseconds(100));
+                take();
+                run(std::chrono::milliseconds(1000));
+                FTK_CHECK(take().empty());
+
+                // Nor with every frame played, where the frame a seek lands
+                // on is waited for and the playhead moves on from it.
+                player->setPlayback(Playback::Stop);
+                player->setPlayEveryFrame(true);
+                player->setPlayback(Playback::Forward);
+                run(std::chrono::milliseconds(200));
+                take();
+                player->seek(
+                    player->getCurrentTime() +
+                    OTIO_NS::RationalTime(100.0, player->getTimeRange().duration().rate()));
+                run(std::chrono::milliseconds(500));
+                FTK_CHECK(take().empty());
+                player->setPlayback(Playback::Stop);
             }
             readSystem->removePlugin(plugin);
             std::filesystem::remove_all(dir);

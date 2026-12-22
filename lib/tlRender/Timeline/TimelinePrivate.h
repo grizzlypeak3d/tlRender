@@ -374,7 +374,9 @@ namespace tl
         {
             struct Task
             {
-                std::function<VideoData()> f;
+                //! Told whether the frame is waited for, and may be decoded
+                //! with more than one thread.
+                std::function<VideoData(bool parallel)> f;
                 std::promise<VideoData> promise;
                 //! The timeline time of the frame, for the priority.
                 std::optional<OTIO_NS::RationalTime> time;
@@ -403,7 +405,7 @@ namespace tl
         // Decode on the pool. The future carries an empty VideoData if the
         // decode throws, which is what a reader did with a failed frame.
         std::future<VideoData> submitRead(
-            std::function<VideoData()>,
+            std::function<VideoData(bool parallel)>,
             const std::optional<OTIO_NS::RationalTime>& time = std::nullopt,
             uint64_t requestId = 0,
             bool skippable = false);

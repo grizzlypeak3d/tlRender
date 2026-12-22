@@ -387,9 +387,15 @@ namespace tl
             }
             out = seq ?
                 p.submitRead(
-                    [seq, mediaTime, optionsMerged]
+                    [seq, mediaTime, optionsMerged](bool parallel)
                     {
-                        return seq->readVideo(mediaTime, optionsMerged);
+                        if (!parallel)
+                        {
+                            return seq->readVideo(mediaTime, optionsMerged);
+                        }
+                        IOOptions parallelOptions = optionsMerged;
+                        parallelOptions["SeqIO/Parallel"] = "1";
+                        return seq->readVideo(mediaTime, parallelOptions);
                     },
                     time + p.timeRange.start_time(),
                     requestId,

@@ -256,10 +256,14 @@ namespace tl
         // Only a single file repeats. The options are part of the key because
         // they choose what is decoded, a layer among several for one.
         const bool reuse = _path.getNum().empty();
+        // How a still is decoded does not change the image.
+        IOOptions key;
         if (reuse)
         {
+            key = options;
+            key.erase("SeqIO/Parallel");
             std::unique_lock<std::mutex> lock(_cacheMutex);
-            if (_cacheImage && name == _cacheName && options == _cacheOptions)
+            if (_cacheImage && name == _cacheName && key == _cacheOptions)
             {
                 // The time is the frame being asked for rather than the one
                 // the image was decoded for: the picture is the same, where
@@ -272,7 +276,7 @@ namespace tl
         {
             std::unique_lock<std::mutex> lock(_cacheMutex);
             _cacheName = name;
-            _cacheOptions = options;
+            _cacheOptions = key;
             _cacheLayer = out.layer;
             _cacheImage = out.image;
         }
