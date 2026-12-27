@@ -564,7 +564,10 @@ namespace tl
                             {
                                 uint8_t* p = out.image->getData() + ((y - displayWindow.min.y) * scb);
                                 uint8_t* end = p + scb;
-                                if (y >= intersectedWindow.min.y && y <= intersectedWindow.max.y)
+                                // A data window beside the display window
+                                // has rows in common with it and no columns.
+                                if (y >= intersectedWindow.min.y && y <= intersectedWindow.max.y &&
+                                    intersectedWindow.min.x <= intersectedWindow.max.x)
                                 {
                                     size_t size = (intersectedWindow.min.x - displayWindow.min.x) * cb;
                                     std::memset(p, 0, size);
