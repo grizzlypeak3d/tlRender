@@ -34,6 +34,7 @@
 #include <algorithm>
 #include <array>
 #include <sstream>
+#include <thread>
 
 namespace tl
 {
@@ -41,17 +42,26 @@ namespace tl
     {
         namespace
         {
-            //! OpenEXR uses no threads of its own: frames are read in
-            //! parallel already, by the timeline's read threads. OpenEXR's
-            //! pool takes the newest task first, and the frames being read
-            //! at once all share it, so the frames asked for first -- the
-            //! ones nearest the playhead -- waited behind every frame asked
-            //! for after them: reading a sequence from its start, the first
-            //! frames were among the last to be ready, seconds after the
-            //! rest.
+            //! Frames are read in parallel already, by the timeline's read
+            //! threads, so a frame is decoded on the thread that reads it.
+            //! OpenEXR's pool is for the one frame that is waited for: the
+            //! frame at a playhead standing still, asked for with the
+            //! "SeqIO/Parallel" option. The pool takes the newest task first,
+            //! so the frames read ahead must not share it: the frames asked
+            //! for first -- the ones nearest the playhead -- waited behind
+            //! every frame asked for after them, and reading a sequence from
+            //! its start, the first frames were among the last to be ready.
             void setThreadCount()
             {
+#if defined(__EMSCRIPTEN__)
+                // The web build's workers are a fixed pool, made for the
+                // readers and the player: none to spare for a frame's blocks.
                 Imf::setGlobalThreadCount(0);
+#else
+                Imf::setGlobalThreadCount(std::max(
+                    1U,
+                    std::min(8U, std::thread::hardware_concurrency() / 2)));
+#endif // __EMSCRIPTEN__
             }
         }
 

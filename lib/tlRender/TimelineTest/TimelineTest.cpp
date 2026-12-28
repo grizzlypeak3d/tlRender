@@ -8,6 +8,7 @@
 #include <tlRender/Timeline/OTIOCompat.h>
 #include <tlRender/Timeline/OTIOVersion.h>
 #include <tlRender/Timeline/Timeline.h>
+#include <tlRender/Timeline/TimelinePrivate.h>
 #include <tlRender/Timeline/Util.h>
 
 #include <tlRender/IO/System.h>
@@ -92,6 +93,7 @@ namespace tl
             _spatial();
             _mediaReferences();
             _requestPriority();
+            _pickRead();
             _markers();
             _otioCompat();
             _bundle();
@@ -2468,5 +2470,83 @@ namespace tl
             FTK_CHECK(firstDone <= othersDone);
         }
 
+        void TimelineTest::_pickRead()
+        {
+            // Frames by number, with the playhead at ten.
+            const OTIO_NS::RationalTime playhead(10.0, 24.0);
+            const auto candidates = [](const std::vector<int>& frames, bool wasAhead = true)
+            {
+                std::vector<ReadCandidate> out;
+                for (const int frame : frames)
+                {
+                    out.push_back({ OTIO_NS::RationalTime(frame, 24.0), wasAhead, true });
+                }
+                return out;
+            };
+            const auto declined = [](const ReadPick& pick)
+            {
+                return std::set<size_t>(pick.declined.begin(), pick.declined.end());
+            };
+
+            // Stopped, the nearest ahead is next and nothing is declined,
+            // however long frames take.
+            ReadPick pick = pickRead(
+                candidates({ 8, 14, 11, 12 }), &playhead, false, false, 5.0);
+            FTK_CHECK(pick.next == 2);
+            FTK_CHECK(pick.declined.empty());
+
+            // Playing, those the playhead reaches before they are decoded
+            // are declined, as are those it has passed.
+            pick = pickRead(
+                candidates({ 9, 10, 11, 12, 13, 14 }), &playhead, false, true, 3.0);
+            FTK_CHECK(pick.next == 4);
+            FTK_CHECK((declined(pick) == std::set<size_t>{ 0, 1, 2, 3 }));
+
+            // A decode much shorter than a frame declines nothing.
+            pick = pickRead(
+                candidates({ 10, 11 }), &playhead, false, true, .4);
+            FTK_CHECK(pick.next == 0);
+            FTK_CHECK(pick.declined.empty());
+
+            // With nothing that can make it, the furthest ahead is decoded
+            // and the rest declined, to make room for frames that can.
+            pick = pickRead(
+                candidates({ 10, 12, 11 }), &playhead, false, true, 8.0);
+            FTK_CHECK(pick.next == 1);
+            FTK_CHECK((declined(pick) == std::set<size_t>{ 0, 2 }));
+
+            // A frame that was behind when it was asked for is one a loop
+            // comes to: kept, and decoded when nothing is ahead.
+            pick = pickRead(
+                candidates({ 1, 2 }, false), &playhead, false, true, 3.0);
+            FTK_CHECK(pick.next == 0);
+            FTK_CHECK(pick.declined.empty());
+
+            // All passed: nothing is decoded.
+            pick = pickRead(
+                candidates({ 1, 2 }), &playhead, false, true, 3.0);
+            FTK_CHECK(!pick.next);
+            FTK_CHECK((declined(pick) == std::set<size_t>{ 0, 1 }));
+
+            // In reverse, ahead is toward the start.
+            pick = pickRead(
+                candidates({ 11, 10, 9, 8, 7, 6 }), &playhead, true, true, 3.0);
+            FTK_CHECK(pick.next == 4);
+            FTK_CHECK((declined(pick) == std::set<size_t>{ 0, 1, 2, 3 }));
+
+            // A frame that is not skippable is not given up on, and comes
+            // before the rest while playing.
+            std::vector<ReadCandidate> mixed = candidates({ 11, 14 });
+            mixed.push_back({ OTIO_NS::RationalTime(9.0, 24.0), true, false });
+            pick = pickRead(mixed, &playhead, false, true, 3.0);
+            FTK_CHECK(pick.next == 2);
+            FTK_CHECK((declined(pick) == std::set<size_t>{ 0 }));
+
+            // Without a playhead, in the order asked.
+            pick = pickRead(
+                candidates({ 5, 4 }), nullptr, false, false, 0.0);
+            FTK_CHECK(pick.next == 0);
+            FTK_CHECK(!pickRead({}, &playhead, false, true, 0.0).next);
+        }
 }
 }

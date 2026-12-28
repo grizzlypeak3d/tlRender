@@ -39,6 +39,13 @@ namespace tl
             const ftk::MemFile* = nullptr) = 0;
 
         //! Decode one file to an image.
+        //!
+        //! The "SeqIO/Parallel" option, set to "1", says this one frame is
+        //! being waited for, and that the decoder may use threads of its own
+        //! to decode it. Without it a decoder uses the caller's thread alone:
+        //! frames are read several at once already. "SeqIO/LineStep" asks for
+        //! every Nth scan line only; see SeqOptions::lineStep. A frame read in
+        //! parallel is read whole.
         TL_IO_API virtual VideoData readVideo(
             const std::string& fileName,
             const ftk::MemFile*,

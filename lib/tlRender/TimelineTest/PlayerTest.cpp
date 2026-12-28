@@ -23,6 +23,9 @@
 #include <opentimelineio/track.h>
 
 #include <cmath>
+#include <filesystem>
+#include <fstream>
+#include <set>
 #include <sstream>
 
 namespace tl
@@ -65,6 +68,100 @@ namespace tl
             {
                 context->getSystem<System>()->tick();
             }
+
+            // The frames a SlowDecode was asked for, and whether each was
+            // to be decoded in parallel.
+            struct ReadLog
+            {
+                std::mutex mutex;
+                std::vector<std::pair<double, bool> > reads;
+            };
+
+            // A sequence that takes a while to decode, for _slowSeq() and
+            // _slowSeqSeek().
+            class SlowDecode : public IDecode
+            {
+            public:
+                explicit SlowDecode(
+                    std::chrono::milliseconds time,
+                    const std::shared_ptr<ReadLog>& log = nullptr) :
+                    _time(time),
+                    _log(log)
+                {}
+
+                IOInfo getInfo(
+                    const std::string&,
+                    const ftk::MemFile*) override
+                {
+                    IOInfo out;
+                    out.video.push_back(ftk::ImageInfo(16, 16, ftk::ImageType::RGB_U8));
+                    return out;
+                }
+
+                VideoData readVideo(
+                    const std::string&,
+                    const ftk::MemFile*,
+                    const OTIO_NS::RationalTime& time,
+                    const IOOptions& options) override
+                {
+                    if (_log)
+                    {
+                        const auto i = options.find("SeqIO/Parallel");
+                        std::unique_lock<std::mutex> lock(_log->mutex);
+                        _log->reads.push_back(
+                            { time.value(), i != options.end() && "1" == i->second });
+                    }
+                    ftk::sleep(_time);
+                    return VideoData(
+                        time,
+                        0,
+                        ftk::Image::create(ftk::ImageInfo(16, 16, ftk::ImageType::RGB_U8)));
+                }
+
+            private:
+                std::chrono::milliseconds _time;
+                std::shared_ptr<ReadLog> _log;
+            };
+
+            class SlowPlugin : public IReadPlugin
+            {
+            public:
+                static std::shared_ptr<SlowPlugin> create(
+                    std::chrono::milliseconds time,
+                    const std::shared_ptr<ftk::LogSystem>& logSystem,
+                    const std::shared_ptr<ReadLog>& log = nullptr)
+                {
+                    auto out = std::make_shared<SlowPlugin>();
+                    out->_time = time;
+                    out->_log = log;
+                    out->_init("Slow", { { ".slowseq", FileType::Seq } }, logSystem);
+                    return out;
+                }
+
+                std::shared_ptr<IDecode> decode(const IOOptions&) override
+                {
+                    return std::make_shared<SlowDecode>(_time, _log);
+                }
+
+            private:
+                std::chrono::milliseconds _time;
+                std::shared_ptr<ReadLog> _log;
+            };
+
+            // Empty files to stand for the frames of a SlowDecode sequence,
+            // and the path of the first.
+            ftk::Path slowSequence(const std::filesystem::path& dir, int count)
+            {
+                std::filesystem::create_directories(dir);
+                for (int i = 1; i <= count; ++i)
+                {
+                    std::string number = std::to_string(i);
+                    number.insert(0, 4 - number.size(), '0');
+                    std::ofstream(dir / ("SlowSeq." + number + ".slowseq"));
+                }
+                return ftk::expandSeq(ftk::Path(
+                    ftk::fromFileSystem(dir / "SlowSeq.0001.slowseq")));
+            }
         }
 
         PlayerTest::PlayerTest(const std::shared_ptr<ftk::Context>& context) :
@@ -92,6 +189,9 @@ namespace tl
             _paced();
             _pausedFrame();
             _pacedSwitch();
+            _slowSeq();
+            _slowSeqSeek();
+            _parallelReads();
         }
 
         void PlayerTest::_enums()
@@ -1425,6 +1525,255 @@ namespace tl
                 FTK_CHECK(held <= 2);
                 FTK_CHECK(0 == off);
             }
+        }
+
+        void PlayerTest::_slowSeq()
+        {
+            // A sequence that decodes slower than it plays still shows
+            // frames: the decoding threads work on those far enough ahead to
+            // arrive in time, rather than on ones the playhead passes before
+            // they are done. Four threads at a fifth of a second a frame
+            // decode twenty a second, played at forty eight.
+            const std::filesystem::path dir = _getTempDir() / "SlowSeq";
+            const ftk::Path path = slowSequence(dir, 400);
+            auto readSystem = _context->getSystem<ReadSystem>();
+            auto plugin = SlowPlugin::create(
+                std::chrono::milliseconds(200),
+                _context->getLogSystem());
+            readSystem->addPlugin(plugin);
+            {
+                Options options;
+                options.readThreadCount = 4;
+                auto timeline = Timeline::create(_context, path, options);
+                auto player = Player::create(_context, timeline);
+                player->setSpeed(48.0);
+
+                std::set<double> shown;
+                bool counting = false;
+                auto observer = ftk::ListObserver<VideoFrame>::create(
+                    player->observeCurrentVideo(),
+                    [&shown, &counting](const std::vector<VideoFrame>& value)
+                    {
+                        if (counting &&
+                            !value.empty() &&
+                            !value[0].layers.empty() &&
+                            value[0].layers[0].image)
+                        {
+                            shown.insert(value[0].time.value());
+                        }
+                    });
+                player->setPlayback(Playback::Forward);
+                const auto t = std::chrono::steady_clock::now();
+                VideoRequest still;
+                VideoRequest preview;
+                while (std::chrono::steady_clock::now() - t < std::chrono::seconds(4))
+                {
+                    // Asked for once each, as for a still at the frame the
+                    // playhead is on and for a preview behind it: not ones
+                    // the player may give up, nor ones that wait for
+                    // playback to end.
+                    if (!still.future.valid() &&
+                        std::chrono::steady_clock::now() - t > std::chrono::seconds(2))
+                    {
+                        const OTIO_NS::RationalTime time = player->getCurrentTime();
+                        still = timeline->getVideo(time);
+                        preview = timeline->getVideo(
+                            time - OTIO_NS::RationalTime(20.0, time.rate()));
+                    }
+                    // The first second is not counted: the player has yet to
+                    // find out how long a frame takes.
+                    counting = std::chrono::steady_clock::now() - t > std::chrono::seconds(1);
+                    _context->tick();
+                    ftk::sleep(std::chrono::milliseconds(5));
+                }
+                player->setPlayback(Playback::Stop);
+                _print(ftk::Format("Slow sequence: {0} frames shown").arg(shown.size()));
+                // Without skipping ahead none arrive in time to be shown.
+                FTK_CHECK(shown.size() >= 5);
+                for (VideoRequest* request : { &still, &preview })
+                {
+                    const bool arrived = request->future.valid() &&
+                        std::future_status::ready == request->future.wait_for(std::chrono::seconds(0));
+                    FTK_CHECK(arrived);
+                    if (arrived)
+                    {
+                        const VideoFrame frame = request->future.get();
+                        FTK_CHECK(!frame.layers.empty() && frame.layers[0].image);
+                    }
+                }
+            }
+            readSystem->removePlugin(plugin);
+            std::filesystem::remove_all(dir);
+        }
+
+        void PlayerTest::_parallelReads()
+        {
+            // Only the frame at a playhead standing still is decoded in
+            // parallel: not the frames read ahead of it, and none while
+            // playing.
+            const std::filesystem::path dir = _getTempDir() / "ParallelReads";
+            const ftk::Path path = slowSequence(dir, 400);
+            auto readSystem = _context->getSystem<ReadSystem>();
+            auto log = std::make_shared<ReadLog>();
+            auto plugin = SlowPlugin::create(
+                std::chrono::milliseconds(10),
+                _context->getLogSystem(),
+                log);
+            readSystem->addPlugin(plugin);
+            {
+                Options options;
+                options.readThreadCount = 2;
+                auto timeline = Timeline::create(_context, path, options);
+                auto player = Player::create(_context, timeline);
+                PlayerCacheOptions cacheOptions;
+                cacheOptions.videoGB = 32.F *
+                    player->getIOInfo().video[0].getByteCount() / ftk::gigabyte;
+                player->setCacheOptions(cacheOptions);
+
+                const auto run = [this](std::chrono::milliseconds duration)
+                {
+                    const auto t = std::chrono::steady_clock::now();
+                    while (std::chrono::steady_clock::now() - t < duration)
+                    {
+                        _context->tick();
+                        ftk::sleep(std::chrono::milliseconds(5));
+                    }
+                };
+                const auto take = [&log]
+                {
+                    std::unique_lock<std::mutex> lock(log->mutex);
+                    std::set<double> parallel;
+                    for (const auto& i : log->reads)
+                    {
+                        if (i.second)
+                        {
+                            parallel.insert(i.first);
+                        }
+                    }
+                    log->reads.clear();
+                    return parallel;
+                };
+
+                run(std::chrono::milliseconds(500));
+                const std::set<double> first = take();
+                FTK_CHECK(1 == first.size());
+
+                player->seek(
+                    player->getCurrentTime() +
+                    OTIO_NS::RationalTime(200.0, player->getTimeRange().duration().rate()));
+                run(std::chrono::milliseconds(500));
+                const std::set<double> second = take();
+                FTK_CHECK(1 == second.size());
+                if (1 == first.size() && 1 == second.size())
+                {
+                    FTK_CHECK(*second.begin() == *first.begin() + 200.0);
+                }
+
+                // A timeline added to the comparison is told where the
+                // playhead stands: its frame there and the first one's are
+                // both decoded in parallel.
+                player->setCompare({ Timeline::create(_context, path, options) });
+                run(std::chrono::milliseconds(500));
+                {
+                    std::unique_lock<std::mutex> lock(log->mutex);
+                    size_t parallel = 0;
+                    for (const auto& i : log->reads)
+                    {
+                        parallel += i.second ? 1 : 0;
+                    }
+                    FTK_CHECK(2 == parallel);
+                    log->reads.clear();
+                }
+                player->setCompare({});
+                run(std::chrono::milliseconds(500));
+                take();
+
+                player->setPlayback(Playback::Forward);
+                run(std::chrono::milliseconds(100));
+                take();
+                run(std::chrono::milliseconds(1000));
+                FTK_CHECK(take().empty());
+
+                // Nor with every frame played, where the frame a seek lands
+                // on is waited for and the playhead moves on from it.
+                player->setPlayback(Playback::Stop);
+                player->setPlayEveryFrame(true);
+                player->setPlayback(Playback::Forward);
+                run(std::chrono::milliseconds(200));
+                take();
+                player->seek(
+                    player->getCurrentTime() +
+                    OTIO_NS::RationalTime(100.0, player->getTimeRange().duration().rate()));
+                run(std::chrono::milliseconds(500));
+                FTK_CHECK(take().empty());
+                player->setPlayback(Playback::Stop);
+            }
+            readSystem->removePlugin(plugin);
+            std::filesystem::remove_all(dir);
+        }
+
+        void PlayerTest::_slowSeqSeek()
+        {
+            // A sequence that decodes faster than it plays goes on doing so
+            // after a seek while playing: the playhead moving during a
+            // decode because of the seek says nothing about how long the
+            // decode takes. Four threads at eighty milliseconds a frame
+            // decode fifty a second, played at twenty four.
+            const std::filesystem::path dir = _getTempDir() / "SlowSeqSeek";
+            const ftk::Path path = slowSequence(dir, 400);
+            auto readSystem = _context->getSystem<ReadSystem>();
+            auto plugin = SlowPlugin::create(
+                std::chrono::milliseconds(80),
+                _context->getLogSystem());
+            readSystem->addPlugin(plugin);
+            {
+                Options options;
+                options.readThreadCount = 4;
+                auto timeline = Timeline::create(_context, path, options);
+                auto player = Player::create(_context, timeline);
+                // A cache of about thirty frames, so that the seek is past
+                // what is cached.
+                PlayerCacheOptions cacheOptions;
+                cacheOptions.videoGB = 32.F *
+                    player->getIOInfo().video[0].getByteCount() / ftk::gigabyte;
+                player->setCacheOptions(cacheOptions);
+
+                std::set<double> shown;
+                bool counting = false;
+                auto observer = ftk::ListObserver<VideoFrame>::create(
+                    player->observeCurrentVideo(),
+                    [&shown, &counting](const std::vector<VideoFrame>& value)
+                    {
+                        if (counting &&
+                            !value.empty() &&
+                            !value[0].layers.empty() &&
+                            value[0].layers[0].image)
+                        {
+                            shown.insert(value[0].time.value());
+                        }
+                    });
+                const auto run = [this](std::chrono::milliseconds duration)
+                {
+                    const auto t = std::chrono::steady_clock::now();
+                    while (std::chrono::steady_clock::now() - t < duration)
+                    {
+                        _context->tick();
+                        ftk::sleep(std::chrono::milliseconds(5));
+                    }
+                };
+                player->setPlayback(Playback::Forward);
+                run(std::chrono::milliseconds(2000));
+                player->seek(
+                    player->getCurrentTime() +
+                    OTIO_NS::RationalTime(60.0, player->getTimeRange().duration().rate()));
+                counting = true;
+                run(std::chrono::milliseconds(1000));
+                player->setPlayback(Playback::Stop);
+                _print(ftk::Format("Seek in a sequence: {0} frames shown").arg(shown.size()));
+                FTK_CHECK(shown.size() >= 12);
+            }
+            readSystem->removePlugin(plugin);
+            std::filesystem::remove_all(dir);
         }
     }
 }

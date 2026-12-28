@@ -44,6 +44,7 @@ namespace tl
             void _mediaReferences();
             void _requestPriority();
             void _requestPriority(bool reverse);
+            void _pickRead();
             void _markers();
             void _otioCompat();
             void _bundle();
