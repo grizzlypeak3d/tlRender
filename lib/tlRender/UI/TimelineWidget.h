@@ -110,9 +110,6 @@ namespace tl
             //! Set the scroll binding.
             TL_UI_API void setScrollBinding(ftk::MouseButton, ftk::KeyModifier);
 
-            //! Set the mouse wheel scale.
-            TL_UI_API void setMouseWheelScale(float);
-
             ///@}
 
             //! \name Scrubbing
