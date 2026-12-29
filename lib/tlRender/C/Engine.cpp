@@ -418,8 +418,35 @@ struct tl_view
     std::shared_ptr<ftk::gpu::Present> present;
     std::shared_ptr<tl::gpu::Render> render;
     std::shared_ptr<ftk::gpu::OffscreenBuffer> buffer;
-    //! What tl_view_sample() draws into.
+    //! What tl_view_sample() was asked for.
+    struct SampleRequest
+    {
+        bool valid = false;
+        ftk::V2F center;
+        float zoom = 0.F;
+        int size = 0;
+        size_t drawCount = 0;
+
+        bool operator == (const SampleRequest& other) const
+        {
+            return
+                valid == other.valid &&
+                center.x == other.center.x &&
+                center.y == other.center.y &&
+                zoom == other.zoom &&
+                size == other.size &&
+                drawCount == other.drawCount;
+        }
+    };
+    //! What tl_view_sample() draws into, whether a read of it is still to
+    //! come, what that read was begun for, and the last read that came
+    //! back: what it was for, its center pixel and its loupe.
     std::shared_ptr<ftk::gpu::OffscreenBuffer> sampleBuffer;
+    bool sampleReading = false;
+    SampleRequest sampleBegun;
+    SampleRequest sampleTaken;
+    ftk::Color4F sampleColor;
+    std::vector<uint8_t> sampleLoupe;
     //! What tl_view_scope() draws the picture into, the count of draws it
     //! last asked for the picture at, whether that picture is still to
     //! come, the picture as it last came back, and the scope last made of
@@ -2617,15 +2644,49 @@ int tl_view_sample(tl_view* view, float x, float y, float zoom, int size, uint8_
         {
             view->sampleBuffer = ftk::gpu::OffscreenBuffer::create(
                 gpu, bufferSize, ftk::gpu::BufferType::RGBA_F16);
+            view->sampleReading = false;
+            view->sampleBegun = tl_view::SampleRequest();
+            view->sampleTaken = tl_view::SampleRequest();
         }
 
-        std::vector<tl::VideoFrame> frames;
-        if (view->player)
+        // The read that was begun, once the GPU has it. One read back, of
+        // the floats: the loupe from them, clamped to eight bits as the
+        // screen shows them, and the center pixel as it is.
+        if (view->sampleReading && view->sampleBuffer->isReadReady())
         {
-            frames = view->player->player->observeCurrentVideo()->get();
+            const auto image = view->sampleBuffer->readEnd();
+            view->sampleReading = false;
+            view->sampleTaken = view->sampleBegun;
+            view->sampleColor = ftk::Color4F();
+            view->sampleLoupe.assign(static_cast<size_t>(size) * size * 4, 0);
+            if (image)
+            {
+                const auto& info = image->getInfo();
+                if (info.size == bufferSize && ftk::ImageType::RGBA_F16 == info.type)
+                {
+                    const size_t rowHalves = image->getByteCount() / sizeof(half) / size;
+                    const half* data = reinterpret_cast<const half*>(image->getData());
+                    // The rows top first, whichever the image keeps first.
+                    const auto row = [&](int y)
+                    {
+                        return data + (info.layout.mirror.y ? (size - 1 - y) : y) * rowHalves;
+                    };
+                    for (int y = 0; y < size; ++y)
+                    {
+                        const half* in = row(y);
+                        uint8_t* outRow = view->sampleLoupe.data() + static_cast<size_t>(y) * size * 4;
+                        for (int i = 0; i < size * 4; ++i)
+                        {
+                            const float v = in[i];
+                            outRow[i] = static_cast<uint8_t>(
+                                std::lround(std::min(std::max(v, 0.F), 1.F) * 255.F));
+                        }
+                    }
+                    const half* p = row(size / 2) + (size / 2) * 4;
+                    view->sampleColor = ftk::Color4F(p[0], p[1], p[2], p[3]);
+                }
+            }
         }
-        const tl::AspectRatioOptions aspect;
-        const auto boxes = tl::getBoxes(view->compareOptions, aspect, frames);
 
         // The point in the picture's space, and the image pixel under it,
         // whose center is put at the loupe's center.
@@ -2654,52 +2715,53 @@ int tl_view_sample(tl_view* view, float x, float y, float zoom, int size, uint8_
             pixelSize = sx * picture.zoom * zoom;
         }
 
-        // Enlarged about that point, the pixels as squares.
-        const float z = picture.zoom * zoom;
-        const ftk::M44F vm =
-            ftk::translate(ftk::V3F(size / 2.F - center.x * z, size / 2.F - center.y * z, 0.F)) *
-            ftk::scale(ftk::V3F(z, z, 1.F));
-        ftk::ImageOptions imageOptions = view->imageOptions;
-        imageOptions.imageFilters.magnify = ftk::ImageFilter::Nearest;
-        // The display's own values, as the desktop's color picker reads
-        // them, rather than the window's.
-        view->render->setWindow(false);
-        drawPicture(view, view->sampleBuffer, frames, boxes, vm, imageOptions, false);
-        view->render->setWindow(true);
-
-        // One read back, of the floats: the loupe from them, clamped to
-        // eight bits as the screen shows them, and the center pixel as
-        // it is. A read back waits for the picture to be drawn, so two
-        // took twice as long.
-        ftk::Color4F c;
-        if (auto image = view->sampleBuffer->read())
+        // Drawn and read back when what is asked for is not what was
+        // last, the point or the picture the view has drawn, and the read
+        // before has come: without waiting for it, which takes the GPU a
+        // frame or two and held up every frame when it was waited for.
+        tl_view::SampleRequest request;
+        request.valid = true;
+        request.center = center;
+        request.zoom = picture.zoom * zoom;
+        request.size = size;
+        request.drawCount = view->drawCount;
+        if (!view->sampleReading && !(request == view->sampleBegun))
         {
-            const auto& info = image->getInfo();
-            if (info.size == bufferSize && ftk::ImageType::RGBA_F16 == info.type)
+            std::vector<tl::VideoFrame> frames;
+            if (view->player)
             {
-                const size_t rowHalves = image->getByteCount() / sizeof(half) / size;
-                const half* data = reinterpret_cast<const half*>(image->getData());
-                // The rows top first, whichever the image keeps first.
-                const auto row = [&](int y)
-                {
-                    return data + (info.layout.mirror.y ? (size - 1 - y) : y) * rowHalves;
-                };
-                if (rgba)
-                {
-                    for (int y = 0; y < size; ++y)
-                    {
-                        const half* in = row(y);
-                        uint8_t* outRow = rgba + static_cast<size_t>(y) * size * 4;
-                        for (int i = 0; i < size * 4; ++i)
-                        {
-                            const float v = in[i];
-                            outRow[i] = static_cast<uint8_t>(
-                                std::lround(std::min(std::max(v, 0.F), 1.F) * 255.F));
-                        }
-                    }
-                }
-                const half* p = row(size / 2) + (size / 2) * 4;
-                c = ftk::Color4F(p[0], p[1], p[2], p[3]);
+                frames = view->player->player->observeCurrentVideo()->get();
+            }
+            const tl::AspectRatioOptions aspect;
+            const auto boxes = tl::getBoxes(view->compareOptions, aspect, frames);
+
+            // Enlarged about that point, the pixels as squares.
+            const float z = request.zoom;
+            const ftk::M44F vm =
+                ftk::translate(ftk::V3F(size / 2.F - center.x * z, size / 2.F - center.y * z, 0.F)) *
+                ftk::scale(ftk::V3F(z, z, 1.F));
+            ftk::ImageOptions imageOptions = view->imageOptions;
+            imageOptions.imageFilters.magnify = ftk::ImageFilter::Nearest;
+            // The display's own values, as the desktop's color picker reads
+            // them, rather than the window's.
+            view->render->setWindow(false);
+            drawPicture(view, view->sampleBuffer, frames, boxes, vm, imageOptions, false);
+            view->render->setWindow(true);
+            view->sampleBuffer->readBegin();
+            view->sampleBegun = request;
+            view->sampleReading = true;
+        }
+
+        if (rgba)
+        {
+            const size_t byteCount = static_cast<size_t>(size) * size * 4;
+            if (view->sampleLoupe.size() == byteCount)
+            {
+                memcpy(rgba, view->sampleLoupe.data(), byteCount);
+            }
+            else
+            {
+                memset(rgba, 0, byteCount);
             }
         }
         if (out)
@@ -2708,12 +2770,14 @@ int tl_view_sample(tl_view* view, float x, float y, float zoom, int size, uint8_
             out->x = px;
             out->y = py;
             out->pixelSize = pixelSize;
+            out->pending = request == view->sampleTaken ? 0 : 1;
             if (onPicture)
             {
                 const auto clean = [](float value)
                 {
                     return std::isnan(value) || std::isinf(value) ? 0.F : value;
                 };
+                const ftk::Color4F& c = view->sampleColor;
                 out->color[0] = clean(c.r);
                 out->color[1] = clean(c.g);
                 out->color[2] = clean(c.b);
@@ -2725,6 +2789,7 @@ int tl_view_sample(tl_view* view, float x, float y, float zoom, int size, uint8_
     catch (const std::exception& e)
     {
         view->render->setWindow(true);
+        view->sampleReading = false;
         setError(view->engine, e.what());
     }
     return 0;

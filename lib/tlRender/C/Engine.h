@@ -430,6 +430,9 @@ typedef struct tl_sample
     int y;
     //! How wide an image pixel is in the loupe, in its pixels.
     float pixelSize;
+    //! Whether the color and the loupe are still those of an earlier
+    //! call; the rest is this call's.
+    int pending;
 } tl_sample;
 
 //! A loupe: the picture about a point of the view, in view pixels,
@@ -438,6 +441,11 @@ typedef struct tl_sample
 //! under the point is centered. Drawn size by size pixels into rgba, eight
 //! bits a channel with the top row first, size * size * 4 bytes; rgba may
 //! be NULL. Returns 0 before the view has drawn, or on an error.
+//!
+//! The color and the loupe are read back from the GPU without waiting for
+//! it, a frame or two later: call this every refresh, and they are this
+//! call's once pending is zero. They follow the point and the picture the
+//! view draws.
 TL_C_API int tl_view_sample(
     tl_view*, float x, float y, float zoom, int size, uint8_t* rgba, tl_sample*);
 

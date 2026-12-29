@@ -535,6 +535,7 @@ static void samples(void)
     CHECK(sample.onPicture == 0);
     CHECK(sample.x == 0 && sample.y == 0);
     CHECK(sample.color[0] == 0.F && sample.pixelSize == 0.F);
+    CHECK(sample.pending == 0);
     CHECK(tl_view_sample(NULL, 0.F, 0.F, 8.F, 4, NULL, NULL) == 0);
 }
 
