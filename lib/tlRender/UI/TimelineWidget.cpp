@@ -11,6 +11,7 @@
 #include <ftk/UI/ScrollWidget.h>
 
 #include <algorithm>
+#include <cmath>
 
 namespace tl
 {
@@ -44,6 +45,10 @@ namespace tl
             std::pair<ftk::MouseButton, ftk::KeyModifier> scrollBinding =
                 std::make_pair(ftk::MouseButton::Middle, ftk::KeyModifier::None);
             float mouseWheelScale = 1.1F;
+            //! What is left of the wheel's steps and of a pinch, short of a
+            //! step of the zoom; see _zoomStep().
+            float wheelSteps = 0.F;
+            float pinchZoom = 1.F;
             std::shared_ptr<ftk::Observable<bool> > stopOnScrub;
             std::shared_ptr<ftk::Observable<bool> > scrub;
             std::shared_ptr<ftk::Observable<std::optional<OTIO_NS::RationalTime> > > timeScrub;
@@ -846,11 +851,20 @@ namespace tl
             if (p.itemOptions->get().inputEnabled)
             {
                 event.accept = true;
-                const double newZoom =
-                    event.value.y > 0 ?
-                    p.scale * p.mouseWheelScale :
-                    p.scale / p.mouseWheelScale;
-                setViewZoom(newZoom, event.pos);
+                // A step of the zoom for each step of the wheel; a wheel that
+                // sends parts of a step adds up to one, and turned the other
+                // way starts again.
+                if ((event.value.y > 0.F) != (p.wheelSteps > 0.F))
+                {
+                    p.wheelSteps = 0.F;
+                }
+                p.wheelSteps += event.value.y;
+                const int steps = static_cast<int>(p.wheelSteps);
+                if (steps != 0)
+                {
+                    p.wheelSteps -= steps;
+                    _zoomStep(steps, event.pos);
+                }
             }
         }
 
@@ -873,13 +887,28 @@ namespace tl
                     setFrameView(false);
                 }
 
-                // Pinching zooms the time around the point between them.
+                // Pinching zooms the time around the point between them, a
+                // step each time the fingers have gone half way to the next.
                 if (event.zoom != 1.F)
                 {
-                    const ftk::Box2I vp = p.scrollWidget->getScrollInfo().viewport;
-                    setViewZoom(
-                        p.scale * event.zoom,
-                        ftk::V2I(event.pos.x - vp.min.x, event.pos.y - vp.min.y));
+                    p.pinchZoom *= event.zoom;
+                    int steps = 0;
+                    if (p.pinchZoom >= std::sqrt(2.F))
+                    {
+                        steps = 1;
+                    }
+                    else if (p.pinchZoom <= 1.F / std::sqrt(2.F))
+                    {
+                        steps = -1;
+                    }
+                    if (steps != 0)
+                    {
+                        p.pinchZoom = 1.F;
+                        const ftk::Box2I vp = p.scrollWidget->getScrollInfo().viewport;
+                        _zoomStep(
+                            steps,
+                            ftk::V2I(event.pos.x - vp.min.x, event.pos.y - vp.min.y));
+                    }
                 }
             }
         }
@@ -894,11 +923,11 @@ namespace tl
                 {
                 case ftk::Key::Equals:
                     event.accept = true;
-                    setViewZoom(p.scale * 2.F, event.pos);
+                    _zoomStep(1, event.pos);
                     break;
                 case ftk::Key::Minus:
                     event.accept = true;
-                    setViewZoom(p.scale / 2.F, event.pos);
+                    _zoomStep(-1, event.pos);
                     break;
                 case ftk::Key::Backspace:
                     event.accept = true;
@@ -912,6 +941,24 @@ namespace tl
         void TimelineWidget::keyReleaseEvent(ftk::KeyEvent& event)
         {
             event.accept = true;
+        }
+
+        void TimelineWidget::_zoomStep(int steps, const ftk::V2I& focus)
+        {
+            FTK_P();
+            // The zoom is the framed view's times a power of two: the wheel,
+            // a pinch and the keys step between those, and a zoom set to
+            // anything else goes to the one nearest it first. The
+            // thumbnails are of frames a power of two apart, so each step
+            // keeps the ones it has; see TimelineItem.
+            const double fit = _getTimelineScale();
+            if (fit <= 0.0)
+                return;
+            const int level = static_cast<int>(
+                std::round(std::log2(std::max(p.scale, fit) / fit)));
+            setViewZoom(
+                fit * std::pow(2.0, std::max(0, level + steps)),
+                focus);
         }
 
         void TimelineWidget::_setViewZoom(

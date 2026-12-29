@@ -249,6 +249,7 @@ namespace tl
             TL_UI_API void keyReleaseEvent(ftk::KeyEvent&) override;
 
         private:
+            void _zoomStep(int steps, const ftk::V2I& focus);
             void _setViewZoom(
                 double zoomNew,
                 double zoomPrev,
