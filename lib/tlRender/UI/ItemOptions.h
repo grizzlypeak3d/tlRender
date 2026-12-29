@@ -140,6 +140,10 @@ namespace tl
             //! theirs go.
             float clipRectScale = 2.F;
 
+            //! How long a thumbnail or a waveform takes to fade in when it
+            //! comes, in seconds; zero for at once.
+            float fade = .5F;
+
             //! The OpenColorIO options thumbnails are colored with.
             OCIOOptions ocio;
             //! The LUT options thumbnails are colored with.

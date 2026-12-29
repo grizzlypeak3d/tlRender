@@ -115,16 +115,30 @@ namespace tl
                 std::optional<IOInfo> ioInfo;
                 InfoRequest infoRequest;
                 std::map<OTIO_NS::RationalTime, ThumbnailRequest> thumbnailRequests;
+                //! Kept through a change of scale: they are of frames on a
+                //! grid, and most of those wanted at the new scale are
+                //! among them; see requestThumbnails().
                 std::map<OTIO_NS::RationalTime, std::shared_ptr<ftk::Image> > thumbnails;
-                //! The thumbnails from before the scale changed, drawn
-                //! nearest-for-nearest until the tiles of the new scale
-                //! have theirs: dropped at once, the strip flickered empty
-                //! for every frame of a resize.
-                std::map<OTIO_NS::RationalTime, std::shared_ptr<ftk::Image> > thumbnailsStale;
+                //! When each thumbnail that is still fading in came.
+                std::map<OTIO_NS::RationalTime, std::chrono::steady_clock::time_point> thumbnailFades;
+
+                //! A waveform chunk: its mesh, as wide as it was asked for,
+                //! and how long it is of, in the item's time.
+                struct Waveform
+                {
+                    std::shared_ptr<ftk::TriMesh2F> mesh;
+                    int width = 0;
+                    double duration = 0.0;
+                };
                 std::map<OTIO_NS::RationalTime, WaveformRequest> waveformRequests;
-                std::map<OTIO_NS::RationalTime, std::shared_ptr<ftk::TriMesh2F> > waveforms;
-                //! As thumbnailsStale, for the waveforms.
-                std::map<OTIO_NS::RationalTime, std::shared_ptr<ftk::TriMesh2F> > waveformsStale;
+                std::map<OTIO_NS::RationalTime, Waveform> waveforms;
+                //! The waveforms from before the scale changed, drawn as
+                //! wide as their time now is until the chunks of the new
+                //! scale have theirs: dropped at once, the strip flickered
+                //! empty for every frame of a resize.
+                std::map<OTIO_NS::RationalTime, Waveform> waveformsStale;
+                //! When each waveform that is still fading in came.
+                std::map<OTIO_NS::RationalTime, std::chrono::steady_clock::time_point> waveformFades;
 
                 //! One thumbnail or waveform chunk, placed relative to the
                 //! item's media area. The place is kept with the thumbnail
@@ -142,6 +156,12 @@ namespace tl
 
                     std::shared_ptr<ftk::Image> image;
                     std::shared_ptr<ftk::TriMesh2F> mesh;
+
+                    //! How far it has faded in.
+                    float alpha = 1.F;
+
+                    //! How much wider than it was made a waveform is drawn.
+                    float scaleX = 1.F;
                 };
                 std::vector<Media> media;
             };
@@ -233,9 +253,16 @@ namespace tl
                 ftk::TriMesh2F markers;
                 ftk::TriMesh2F mediaBackgrounds;
                 ftk::TriMesh2F waveforms;
+                //! The waveforms that are fading in, a draw call each, and
+                //! how far each has.
+                std::vector<std::pair<ftk::TriMesh2F, float> > waveformsFading;
                 ftk::TriMesh2F cache;
             };
             DrawData draw;
+
+            //! Whether a thumbnail or a waveform drawn last was fading in:
+            //! drawn again at the next tick.
+            bool fading = false;
 
             enum class MouseMode
             {

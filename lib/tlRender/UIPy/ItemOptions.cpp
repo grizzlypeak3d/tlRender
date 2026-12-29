@@ -99,6 +99,7 @@ namespace tl
                 .def_rw("waveformHeight", &DisplayOptions::waveformHeight)
                 .def_rw("waveformPrim", &DisplayOptions::waveformPrim)
                 .def_rw("clipRectScale", &DisplayOptions::clipRectScale)
+                .def_rw("fade", &DisplayOptions::fade)
                 .def_rw("ocio", &DisplayOptions::ocio)
                 .def_rw("lut", &DisplayOptions::lut)
                 .def_rw("look", &DisplayOptions::look)

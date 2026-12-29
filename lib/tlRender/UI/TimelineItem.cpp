@@ -62,13 +62,14 @@ namespace tl
             void addMesh(
                 ftk::TriMesh2F& mesh,
                 const ftk::TriMesh2F& value,
-                const ftk::V2F& pos)
+                const ftk::V2F& pos,
+                float scaleX = 1.F)
             {
                 const size_t v = mesh.v.size();
                 mesh.v.reserve(mesh.v.size() + value.v.size());
                 for (const auto& i : value.v)
                 {
-                    mesh.v.emplace_back(i.x + pos.x, i.y + pos.y);
+                    mesh.v.emplace_back(i.x * scaleX + pos.x, i.y + pos.y);
                 }
                 mesh.triangles.reserve(mesh.triangles.size() + value.triangles.size());
                 for (const auto& i : value.triangles)
@@ -118,6 +119,30 @@ namespace tl
                 mesh.v.clear();
                 mesh.c.clear();
                 mesh.triangles.clear();
+            }
+
+            //! How far a thumbnail or a waveform has faded in, from when it
+            //! came, easing out; one that has is forgotten.
+            float getFade(
+                std::map<OTIO_NS::RationalTime, std::chrono::steady_clock::time_point>& fades,
+                const OTIO_NS::RationalTime& time,
+                float seconds,
+                const std::chrono::steady_clock::time_point& now,
+                bool& fading)
+            {
+                const auto i = fades.find(time);
+                if (i == fades.end())
+                    return 1.F;
+                const float v = seconds > 0.F ?
+                    std::chrono::duration<float>(now - i->second).count() / seconds :
+                    1.F;
+                if (v >= 1.F)
+                {
+                    fades.erase(i);
+                    return 1.F;
+                }
+                fading = true;
+                return 1.F - (1.F - v) * (1.F - v);
             }
         }
 
@@ -466,10 +491,10 @@ namespace tl
                 return;
             _scale = value;
 
-            // The thumbnails and waveforms were made for the old item widths,
-            // so they are asked for again; the thumbnails stand in until
-            // the new ones come.
-            _cancelRequests(true);
+            // The waveforms were made for the old item widths, so they are
+            // asked for again, and stand in until the new ones come. The
+            // thumbnails are kept: they are of frames, not of widths.
+            _scaleRequests();
             _itemsScaleUpdate();
 
             setSizeUpdate();
@@ -796,6 +821,11 @@ namespace tl
 #endif // __EMSCRIPTEN__
                             {
                                 item.thumbnails[*k->second.time] = image;
+                                if (image)
+                                {
+                                    item.thumbnailFades[*k->second.time] =
+                                        std::chrono::steady_clock::now();
+                                }
                             }
                             k = item.thumbnailRequests.erase(k);
                             drawUpdate = true;
@@ -818,7 +848,23 @@ namespace tl
                             if (mesh)
 #endif // __EMSCRIPTEN__
                             {
-                                item.waveforms[l->second.timeRange->start_time()] = mesh;
+                                const OTIO_NS::RationalTime& time =
+                                    l->second.timeRange->start_time();
+                                Private::Item::Waveform waveform;
+                                waveform.mesh = mesh;
+                                waveform.width = l->second.size.w;
+                                waveform.duration =
+                                    l->second.timeRange->duration().rescaled_to(
+                                        item.timeRange.start_time().rate()).value();
+                                item.waveforms[time] = waveform;
+                                // Over one from before the scale changed it
+                                // is the same sound again, and is put there
+                                // at once; into nothing, it fades in.
+                                if (mesh && item.waveformsStale.empty())
+                                {
+                                    item.waveformFades[time] =
+                                        std::chrono::steady_clock::now();
+                                }
                             }
                             l = item.waveformRequests.erase(l);
                             drawUpdate = true;
@@ -829,6 +875,12 @@ namespace tl
                         }
                     }
                 }
+            }
+            // Drawn again while anything is fading in.
+            if (p.fading)
+            {
+                p.fading = false;
+                drawUpdate = true;
             }
             if (sizeUpdate)
             {
@@ -1376,9 +1428,10 @@ namespace tl
                     auto& item = track.items[j];
                     p.cancelRequests(item);
                     item.thumbnails.clear();
-                    item.thumbnailsStale.clear();
+                    item.thumbnailFades.clear();
                     item.waveforms.clear();
                     item.waveformsStale.clear();
+                    item.waveformFades.clear();
                     item.media.clear();
                 }
             }
@@ -1470,64 +1523,20 @@ namespace tl
             if (w <= 0 || duration <= 0.0)
                 return;
 
-            // Step whole frames and put each thumbnail where its own frame is.
-            // Stepping pixels instead and asking afterwards which frame each
-            // one landed on would leave the image as much as a frame away from
-            // the frame it shows: unnoticeable while every thumbnail resolves
-            // and they tile into a strip, plain on a sequence where only some
-            // of them do.
             const double perFrame = w / duration;
             const int64_t start = static_cast<int64_t>(
                 std::floor(item.timeRange.start_time().value()));
             const int64_t end = start + static_cast<int64_t>(duration);
-            // Rounded rather than rounded up, so the strip stays about as dense
-            // as it was: a step that comes out short overlaps the one before by
-            // less than a frame, which reads better than a gap.
-            const int64_t frameStep = std::max(
-                static_cast<int64_t>(1),
-                static_cast<int64_t>(std::round(thumbnailWidth / perFrame)));
-
-            // Start at the first frame whose thumbnail can reach the band, and
-            // stop once they have gone past it. Walking the whole item and
-            // testing each one costs time in proportion to the zoom -- on a
-            // long movie zoomed in, thousands of frames on every draw for the
-            // handful in view -- and the draw is what playback shares.
-            int64_t frame = start;
-            const double xFirst =
-                activeRect.min.x - mediaGeom.min.x - thumbnailWidth;
-            if (xFirst > 0.0)
-            {
-                // Truncated, and kept on the same grid the loop walks, so this
-                // can only land on or before the first frame that is wanted.
-                const int64_t steps =
-                    static_cast<int64_t>(xFirst / perFrame) / frameStep;
-                frame = start + steps * frameStep;
-            }
+            const double framesPerThumbnail = thumbnailWidth / perFrame;
 
             std::map<OTIO_NS::RationalTime, std::shared_ptr<ftk::Image> > thumbnails;
             std::set<OTIO_NS::RationalTime> wanted;
-            bool usedStale = false;
-            for (; frame < end; frame += frameStep)
-            {
-                const int x = static_cast<int>(
-                    std::round((frame - start) * perFrame));
-                if (mediaGeom.min.x + x > activeRect.max.x)
-                    break;
-                // The span this frame covers: its own place up to the next
-                // one's. Zoomed in past a thumbnail per frame, the same image
-                // tiles across the span, so the strip stays filled instead of
-                // trailing black after each frame.
-                const int64_t frameNext = std::min(frame + frameStep, end);
-                const int xNext = static_cast<int>(
-                    std::round((frameNext - start) * perFrame));
-                const ftk::Box2I spanBox(
-                    mediaGeom.min.x + x,
-                    mediaGeom.min.y,
-                    std::max(xNext - x, thumbnailWidth),
-                    displayOptions.thumbnailHeight);
-                if (!ftk::intersects(spanBox, activeRect))
-                    continue;
+            const auto now = std::chrono::steady_clock::now();
 
+            // A frame's thumbnail, asked for unless it is here or on its
+            // way, and how far it has faded in.
+            const auto getThumbnail = [&](int64_t frame)
+            {
                 const OTIO_NS::RationalTime time(
                     static_cast<double>(frame),
                     item.timeRange.start_time().rate());
@@ -1544,9 +1553,14 @@ namespace tl
                     image = i->second;
                     thumbnails[mediaTime] = i->second;
                 }
+                else if (const auto i = thumbnails.find(mediaTime);
+                    i != thumbnails.end())
+                {
+                    image = i->second;
+                }
                 else if (item.thumbnailRequests.find(mediaTime) == item.thumbnailRequests.end())
                 {
-                    item.thumbnailRequests[mediaTime] = thumbnailSystem->getThumbnail(
+                    auto request = thumbnailSystem->getThumbnail(
                         item.timelinePath,
                         item.path,
                         displayOptions.thumbnailHeight,
@@ -1554,85 +1568,162 @@ namespace tl
                         item.ioOptions,
                         ThumbnailType::Timeline,
                         item.timelineAudioPath);
-                }
-                if (!image && !item.thumbnailsStale.empty())
-                {
-                    usedStale = true;
-                }
-                wanted.insert(mediaTime);
-
-                // The tiles share the one image and the one request. Each is
-                // cut where the next frame's place starts: the rounded step
-                // can put the next thumbnail closer than one is wide, by as
-                // much as a third of one, and drawn whole the next covered
-                // this one's end -- but only once it had loaded, so the strip
-                // seemed to clip itself as the thumbnails came in. Cut from
-                // the start, the strip looks as it will when they all have.
-                for (int tileX = x;;)
-                {
-                    const ftk::Box2I box(
-                        mediaGeom.min.x + tileX,
-                        mediaGeom.min.y,
-                        thumbnailWidth,
-                        displayOptions.thumbnailHeight);
-                    if (ftk::intersects(box, activeRect))
+                    // One the thumbnail system still has is here at once,
+                    // and is not faded in.
+                    if (request.future.valid() &&
+                        request.future.wait_for(std::chrono::seconds(0)) == std::future_status::ready)
                     {
-                        Item::Media media;
-                        media.x = tileX;
-                        media.w = thumbnailWidth;
-                        media.visibleW = std::max(1, std::min(thumbnailWidth, xNext - tileX));
-                        media.image = image;
-                        item.media.push_back(std::move(media));
-                    }
-                    tileX += thumbnailWidth;
-                    if (tileX >= xNext ||
-                        mediaGeom.min.x + tileX > activeRect.max.x)
-                        break;
-                }
-            }
-            // The thumbnails from before the scale changed, each where its
-            // own frame now is, under the new tiles as they come: a strip
-            // of pictures sliding apart or together under the fingers.
-            // Matched nearest-for-nearest to the new tiles instead, the
-            // strip shimmered as the tiles moved from one old picture to
-            // the next. Those out of the band are let go of, so a long
-            // zoom does not keep every picture it passed.
-            if (usedStale)
-            {
-                const double rate = item.timeRange.start_time().rate();
-                const double trimmedStart =
-                    trimmedRange.start_time().rescaled_to(rate).value();
-                std::vector<Item::Media> stale;
-                auto k = item.thumbnailsStale.begin();
-                while (k != item.thumbnailsStale.end())
-                {
-                    const double f = k->first.rescaled_to(rate).value() - trimmedStart;
-                    const int sx = static_cast<int>(std::round(f * perFrame));
-                    const ftk::Box2I box(
-                        mediaGeom.min.x + sx,
-                        mediaGeom.min.y,
-                        thumbnailWidth,
-                        displayOptions.thumbnailHeight);
-                    if (ftk::intersects(box, activeRect))
-                    {
-                        Item::Media media;
-                        media.x = sx;
-                        media.w = thumbnailWidth;
-                        media.visibleW = thumbnailWidth;
-                        media.image = k->second;
-                        stale.push_back(std::move(media));
-                        ++k;
+                        image = request.future.get();
+#if defined(__EMSCRIPTEN__)
+                        // See tickEvent().
+                        if (image)
+#endif // __EMSCRIPTEN__
+                        {
+                            thumbnails[mediaTime] = image;
+                        }
                     }
                     else
                     {
-                        k = item.thumbnailsStale.erase(k);
+                        item.thumbnailRequests[mediaTime] = std::move(request);
                     }
                 }
-                item.media.insert(item.media.begin(), stale.begin(), stale.end());
+                wanted.insert(mediaTime);
+                const float alpha = getFade(
+                    item.thumbnailFades, mediaTime, displayOptions.fade, now, fading);
+                return std::make_pair(image, alpha);
+            };
+
+            // Only what can reach the band is walked. Walking the whole item
+            // and testing each one costs time in proportion to the zoom -- on
+            // a long movie zoomed in, thousands of frames on every draw for
+            // the handful in view -- and the draw is what playback shares.
+            const double xFirst =
+                activeRect.min.x - mediaGeom.min.x - thumbnailWidth;
+
+            if (framesPerThumbnail >= 1.0)
+            {
+                // A thumbnail is as wide as a frame or wider: whole
+                // thumbnails edge to edge from the item's start, each of the
+                // frame at or before its place on a grid of a power of two
+                // frames from the item's start, the most that fit in a
+                // thumbnail's width. The frames of one scale are then among
+                // those of every scale further in, so a change of scale keeps
+                // the thumbnails it has and asks only for the frames
+                // between; stepped by whatever number of frames a thumbnail
+                // was wide, every change of scale wanted other frames, and
+                // the strip was read again from nothing. A thumbnail is
+                // within its own width of its frame, which is nothing to see
+                // at a scale where it covers several.
+                int64_t grid = 1;
+                while (grid * 2 <= framesPerThumbnail)
+                {
+                    grid *= 2;
+                }
+                int64_t tile = 0;
+                if (xFirst > 0.0)
+                {
+                    tile = static_cast<int64_t>(xFirst / thumbnailWidth);
+                }
+                for (;; ++tile)
+                {
+                    const int x = static_cast<int>(tile * thumbnailWidth);
+                    if (x >= w || mediaGeom.min.x + x > activeRect.max.x)
+                        break;
+                    const ftk::Box2I box(
+                        mediaGeom.min.x + x,
+                        mediaGeom.min.y,
+                        thumbnailWidth,
+                        displayOptions.thumbnailHeight);
+                    if (!ftk::intersects(box, activeRect))
+                        continue;
+                    const int64_t frame = std::min(
+                        start + static_cast<int64_t>(x / perFrame) / grid * grid,
+                        end - 1);
+                    const auto thumbnail = getThumbnail(frame);
+                    Item::Media media;
+                    media.x = x;
+                    media.w = thumbnailWidth;
+                    media.visibleW = thumbnailWidth;
+                    media.image = thumbnail.first;
+                    media.alpha = thumbnail.second;
+                    item.media.push_back(std::move(media));
+                }
             }
             else
             {
-                item.thumbnailsStale.clear();
+                // A frame is wider than a thumbnail: every frame, each
+                // thumbnail where its own frame is. Stepping pixels instead
+                // and asking afterwards which frame each one landed on would
+                // leave the image as much as a frame away from the frame it
+                // shows, which here is most of the view, and the thumbnail
+                // under the playhead not the frame being played.
+                int64_t frame = start;
+                if (xFirst > 0.0)
+                {
+                    // Truncated, so this can only land on or before the first
+                    // frame that is wanted.
+                    frame = start + static_cast<int64_t>(xFirst / perFrame);
+                }
+                for (; frame < end; ++frame)
+                {
+                    const int x = static_cast<int>(
+                        std::round((frame - start) * perFrame));
+                    if (mediaGeom.min.x + x > activeRect.max.x)
+                        break;
+                    // The span this frame covers: its own place up to the
+                    // next one's. The same image tiles across the span, so
+                    // the strip stays filled instead of trailing black after
+                    // each frame.
+                    const int xNext = static_cast<int>(
+                        std::round((std::min(frame + 1, end) - start) * perFrame));
+                    const ftk::Box2I spanBox(
+                        mediaGeom.min.x + x,
+                        mediaGeom.min.y,
+                        std::max(xNext - x, thumbnailWidth),
+                        displayOptions.thumbnailHeight);
+                    if (!ftk::intersects(spanBox, activeRect))
+                        continue;
+
+                    // The tiles share the one image and the one request, and
+                    // the last is cut where the next frame's place starts.
+                    const auto thumbnail = getThumbnail(frame);
+                    for (int tileX = x;;)
+                    {
+                        const ftk::Box2I box(
+                            mediaGeom.min.x + tileX,
+                            mediaGeom.min.y,
+                            thumbnailWidth,
+                            displayOptions.thumbnailHeight);
+                        if (ftk::intersects(box, activeRect))
+                        {
+                            Item::Media media;
+                            media.x = tileX;
+                            media.w = thumbnailWidth;
+                            media.visibleW = std::max(1, std::min(thumbnailWidth, xNext - tileX));
+                            media.image = thumbnail.first;
+                            media.alpha = thumbnail.second;
+                            item.media.push_back(std::move(media));
+                        }
+                        tileX += thumbnailWidth;
+                        if (tileX >= xNext ||
+                            mediaGeom.min.x + tileX > activeRect.max.x)
+                            break;
+                    }
+                }
+            }
+            // Those no longer wanted go, and what was known of their fading
+            // in with them.
+            auto fade = item.thumbnailFades.begin();
+            while (fade != item.thumbnailFades.end())
+            {
+                if (thumbnails.find(fade->first) == thumbnails.end())
+                {
+                    fade = item.thumbnailFades.erase(fade);
+                }
+                else
+                {
+                    ++fade;
+                }
             }
             item.thumbnails = std::move(thumbnails);
 
@@ -1698,8 +1789,9 @@ namespace tl
                     displayOptions.waveformWidth;
             }
 
-            std::map<OTIO_NS::RationalTime, std::shared_ptr<ftk::TriMesh2F> > waveforms;
+            std::map<OTIO_NS::RationalTime, Item::Waveform> waveforms;
             bool usedStale = false;
+            const auto now = std::chrono::steady_clock::now();
             for (; x < w; x += displayOptions.waveformWidth)
             {
                 if (mediaGeom.min.x + x > activeRect.max.x)
@@ -1739,27 +1831,59 @@ namespace tl
                 if (const auto i = item.waveforms.find(mediaRange.start_time());
                     i != item.waveforms.end())
                 {
-                    media.mesh = i->second;
+                    media.mesh = i->second.mesh;
                     waveforms[mediaRange.start_time()] = i->second;
                 }
                 else if (item.waveformRequests.find(mediaRange.start_time()) == item.waveformRequests.end())
                 {
-                    item.waveformRequests[mediaRange.start_time()] = thumbnailSystem->getWaveform(
+                    auto request = thumbnailSystem->getWaveform(
                         item.timelinePath,
                         item.path,
                         ftk::Size2I(width, displayOptions.waveformHeight),
                         mediaRange,
                         data.options.ioOptions,
                         item.timelineAudioPath);
+                    // As for the thumbnails: one the thumbnail system still
+                    // has is here at once, and is not faded in.
+                    if (request.future.valid() &&
+                        request.future.wait_for(std::chrono::seconds(0)) == std::future_status::ready)
+                    {
+                        Item::Waveform waveform;
+                        waveform.mesh = request.future.get();
+                        waveform.width = width;
+                        waveform.duration = mediaRange.duration().rescaled_to(
+                            item.timeRange.start_time().rate()).value();
+#if defined(__EMSCRIPTEN__)
+                        // See tickEvent().
+                        if (waveform.mesh)
+#endif // __EMSCRIPTEN__
+                        {
+                            media.mesh = waveform.mesh;
+                            waveforms[mediaRange.start_time()] = waveform;
+                        }
+                    }
+                    else
+                    {
+                        item.waveformRequests[mediaRange.start_time()] = std::move(request);
+                    }
                 }
                 if (!media.mesh && !item.waveformsStale.empty())
                 {
                     usedStale = true;
                 }
+                media.alpha = getFade(
+                    item.waveformFades, mediaRange.start_time(), displayOptions.fade, now, fading);
                 item.media.push_back(std::move(media));
             }
-            // As for the thumbnails: the waveforms from before the scale
-            // changed, each where its own time now is.
+            // The waveforms from before the scale changed, each where its
+            // own time now is and as wide as that time now is, under the new
+            // chunks as they come: the same sound, a little soft or a
+            // little sharp. One that would be drawn more than twice or less
+            // than half as wide as it was made is let go of instead, since
+            // it would be blocks, or more detail than there are pixels
+            // for, and nothing is drawn there until the new one comes. So
+            // are those out of the band, so a long zoom does not keep every
+            // chunk it passed.
             if (usedStale)
             {
                 const double rate = item.timeRange.start_time().rate();
@@ -1775,17 +1899,27 @@ namespace tl
                     const int sx = duration > 0.0 ?
                         static_cast<int>(std::round(f / duration * w)) :
                         0;
+                    const int sw = duration > 0.0 ?
+                        static_cast<int>(std::round(k->second.duration / duration * w)) :
+                        0;
+                    const float scaleX = k->second.width > 0 ?
+                        sw / static_cast<float>(k->second.width) :
+                        0.F;
                     const ftk::Box2I box(
                         mediaGeom.min.x + sx,
                         mediaGeom.min.y,
-                        displayOptions.waveformWidth,
+                        std::max(sw, 1),
                         displayOptions.waveformHeight);
-                    if (ftk::intersects(box, activeRect))
+                    if (k->second.mesh &&
+                        scaleX >= .5F &&
+                        scaleX <= 2.F &&
+                        ftk::intersects(box, activeRect))
                     {
                         Item::Media media;
                         media.x = sx;
-                        media.w = displayOptions.waveformWidth;
-                        media.mesh = k->second;
+                        media.w = sw;
+                        media.mesh = k->second.mesh;
+                        media.scaleX = scaleX;
                         stale.push_back(std::move(media));
                         ++k;
                     }
@@ -1800,10 +1934,22 @@ namespace tl
             {
                 item.waveformsStale.clear();
             }
+            auto fade = item.waveformFades.begin();
+            while (fade != item.waveformFades.end())
+            {
+                if (waveforms.find(fade->first) == waveforms.end())
+                {
+                    fade = item.waveformFades.erase(fade);
+                }
+                else
+                {
+                    ++fade;
+                }
+            }
             item.waveforms = std::move(waveforms);
         }
 
-        void TimelineItem::_cancelRequests(bool keepThumbnails)
+        void TimelineItem::_cancelRequests()
         {
             FTK_P();
             // One cancellation for the whole timeline: cancelling per item
@@ -1815,24 +1961,11 @@ namespace tl
                 for (auto& item : track.items)
                 {
                     p.takeRequests(item, ids);
-                    if (keepThumbnails)
-                    {
-                        for (const auto& i : item.thumbnails)
-                        {
-                            item.thumbnailsStale[i.first] = i.second;
-                        }
-                        for (const auto& i : item.waveforms)
-                        {
-                            item.waveformsStale[i.first] = i.second;
-                        }
-                    }
-                    else
-                    {
-                        item.thumbnailsStale.clear();
-                        item.waveformsStale.clear();
-                    }
                     item.thumbnails.clear();
+                    item.thumbnailFades.clear();
                     item.waveforms.clear();
+                    item.waveformsStale.clear();
+                    item.waveformFades.clear();
                     item.media.clear();
                 }
             }
@@ -1842,6 +1975,43 @@ namespace tl
             }
             p.active.assign(p.tracks.size(), Private::Range());
             p.activePrev = p.active;
+        }
+
+        void TimelineItem::_scaleRequests()
+        {
+            FTK_P();
+            // Only the items in the band have any. The waveforms asked for
+            // are chunks of the old scale; the ones here stand in for the
+            // new, over any from scales before. The thumbnails and the
+            // requests for them stay: requestThumbnails() lets go of the
+            // frames the new scale does not want.
+            std::vector<uint64_t> ids;
+            for (size_t i = 0; i < p.tracks.size() && i < p.active.size(); ++i)
+            {
+                auto& track = p.tracks[i];
+                for (size_t j = p.active[i].begin;
+                    j < p.active[i].end && j < track.items.size();
+                    ++j)
+                {
+                    auto& item = track.items[j];
+                    for (const auto& k : item.waveformRequests)
+                    {
+                        ids.push_back(k.second.id);
+                    }
+                    item.waveformRequests.clear();
+                    for (const auto& k : item.waveforms)
+                    {
+                        item.waveformsStale[k.first] = k.second;
+                    }
+                    item.waveforms.clear();
+                    item.waveformFades.clear();
+                    item.media.clear();
+                }
+            }
+            if (!ids.empty())
+            {
+                p.thumbnailSystem->cancelRequests(ids);
+            }
         }
 
         void TimelineItem::_drawItems(
@@ -1856,6 +2026,7 @@ namespace tl
             clearMesh(p.draw.markers);
             clearMesh(p.draw.mediaBackgrounds);
             clearMesh(p.draw.waveforms);
+            p.draw.waveformsFading.clear();
 
             // The rectangles for every item in view go into one mesh with a
             // color per vertex, and the media backgrounds and waveforms into one
@@ -1910,10 +2081,25 @@ namespace tl
                                 _displayOptions.waveformHeight);
                             if (!ftk::intersects(box, drawRect))
                                 continue;
-                            addMesh(
-                                p.draw.waveforms,
-                                *media.mesh,
-                                ftk::V2F(box.min.x, box.min.y));
+                            if (media.alpha < 1.F)
+                            {
+                                ftk::TriMesh2F mesh;
+                                addMesh(
+                                    mesh,
+                                    *media.mesh,
+                                    ftk::V2F(box.min.x, box.min.y),
+                                    media.scaleX);
+                                p.draw.waveformsFading.push_back(
+                                    std::make_pair(std::move(mesh), media.alpha));
+                            }
+                            else
+                            {
+                                addMesh(
+                                    p.draw.waveforms,
+                                    *media.mesh,
+                                    ftk::V2F(box.min.x, box.min.y),
+                                    media.scaleX);
+                            }
                         }
                     }
                 }
@@ -1934,6 +2120,12 @@ namespace tl
                 event.render->drawMesh(
                     p.draw.waveforms,
                     ftk::Color4F(1.F, 1.F, 1.F));
+            }
+            for (const auto& i : p.draw.waveformsFading)
+            {
+                event.render->drawMesh(
+                    i.first,
+                    ftk::Color4F(1.F, 1.F, 1.F, i.second));
             }
 
             // Thumbnails are one draw call each because each is its own
@@ -2034,7 +2226,7 @@ namespace tl
                         render->drawImage(
                             p.colors.get(media.image),
                             box,
-                            ftk::Color4F(1.F, 1.F, 1.F),
+                            ftk::Color4F(1.F, 1.F, 1.F, media.alpha),
                             imageOptions);
                     }
                 }

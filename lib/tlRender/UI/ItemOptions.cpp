@@ -155,6 +155,7 @@ namespace tl
             json["WaveformHeight"] = value.waveformHeight;
             json["WaveformPrim"] = to_string(value.waveformPrim);
             json["ClipRectScale"] = value.clipRectScale;
+            json["Fade"] = value.fade;
             json["OCIO"] = value.ocio;
             json["LUT"] = value.lut;
             json["Look"] = value.look;
@@ -177,6 +178,12 @@ namespace tl
             json["WaveformHeight"].get_to(value.waveformHeight);
             from_string(json["WaveformPrim"].get<std::string>(), value.waveformPrim);
             json["ClipRectScale"].get_to(value.clipRectScale);
+            // Not required: options written before there was a fade still
+            // load.
+            if (json.contains("Fade"))
+            {
+                json["Fade"].get_to(value.fade);
+            }
             json["OCIO"].get_to(value.ocio);
             json["LUT"].get_to(value.lut);
             // Not required: options written before there was a look still
