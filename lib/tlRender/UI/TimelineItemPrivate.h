@@ -47,6 +47,9 @@ namespace tl
             //! See TimelineRuler: the hover stays unset at the time a click
             //! landed on until the cursor reaches another.
             std::optional<OTIO_NS::RationalTime> hoverSuppress;
+            //! Where the pointer was when the scale changed: the time under
+            //! it is not said again until it has moved from there.
+            std::optional<ftk::V2I> hoverSuppressPos;
             std::vector<int> frameMarkers;
             ItemColors itemColors;
 

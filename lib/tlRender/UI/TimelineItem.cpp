@@ -491,6 +491,19 @@ namespace tl
                 return;
             _scale = value;
 
+            // The time under the pointer is no longer said, until the
+            // pointer has moved: what shows it, a preview, is in the way of
+            // what is being zoomed. By where the pointer is and not by the
+            // time under it: the widget is told of the pointer again when
+            // its place changes, as it does here, at a time that may be the
+            // next frame's.
+            FTK_P();
+            if (p.timeHover->get().has_value())
+            {
+                p.hoverSuppressPos = _getMousePos();
+                p.timeHover->setIfChanged(std::nullopt);
+            }
+
             // The waveforms were made for the old item widths, so they are
             // asked for again, and stand in until the new ones come. The
             // thumbnails are kept: they are of frames, not of widths.
@@ -967,13 +980,21 @@ namespace tl
                 if (p.player && _options.inputEnabled)
                 {
                     const OTIO_NS::RationalTime time = posToTime(event.pos.x);
-                    if (p.hoverSuppress.has_value() &&
-                    time.round() == p.hoverSuppress->round())
+                    if (p.hoverSuppressPos.has_value() &&
+                        std::abs(event.pos.x - p.hoverSuppressPos->x) <= p.size.handle &&
+                        std::abs(event.pos.y - p.hoverSuppressPos->y) <= p.size.handle)
                     {
+                        p.timeHover->setIfChanged(std::nullopt);
+                    }
+                    else if (p.hoverSuppress.has_value() &&
+                        time.round() == p.hoverSuppress->round())
+                    {
+                        p.hoverSuppressPos.reset();
                         p.timeHover->setIfChanged(std::nullopt);
                     }
                     else
                     {
+                        p.hoverSuppressPos.reset();
                         p.hoverSuppress.reset();
                         p.timeHover->setIfChanged(time);
                     }

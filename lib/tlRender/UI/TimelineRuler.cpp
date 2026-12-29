@@ -62,6 +62,7 @@ namespace tl
             //! since the view is showing that frame now, and comes back
             //! when the cursor reaches another one.
             std::optional<OTIO_NS::RationalTime> hoverSuppress;
+            std::optional<ftk::V2I> hoverSuppressPos;
 
             enum class MouseMode
             {
@@ -196,6 +197,12 @@ namespace tl
             if (value == p.scale)
                 return;
             p.scale = value;
+            // As TimelineItem::setScale().
+            if (p.timeHover->get().has_value())
+            {
+                p.hoverSuppressPos = _getMousePos();
+                p.timeHover->setIfChanged(std::nullopt);
+            }
             setDrawUpdate();
         }
 
@@ -282,13 +289,21 @@ namespace tl
             else if (p.player && p.options.inputEnabled)
             {
                 const OTIO_NS::RationalTime time = _posToTimeClamped(event.pos.x);
-                if (p.hoverSuppress.has_value() &&
+                if (p.hoverSuppressPos.has_value() &&
+                    std::abs(event.pos.x - p.hoverSuppressPos->x) <= p.size.handle &&
+                    std::abs(event.pos.y - p.hoverSuppressPos->y) <= p.size.handle)
+                {
+                    p.timeHover->setIfChanged(std::nullopt);
+                }
+                else if (p.hoverSuppress.has_value() &&
                     time.round() == p.hoverSuppress->round())
                 {
+                    p.hoverSuppressPos.reset();
                     p.timeHover->setIfChanged(std::nullopt);
                 }
                 else
                 {
+                    p.hoverSuppressPos.reset();
                     p.hoverSuppress.reset();
                     p.timeHover->setIfChanged(time);
                 }
