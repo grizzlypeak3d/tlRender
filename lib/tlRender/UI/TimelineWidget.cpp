@@ -11,6 +11,7 @@
 #include <ftk/UI/ScrollWidget.h>
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 
 namespace tl
@@ -48,6 +49,7 @@ namespace tl
             //! What is left of the wheel's steps and of a pinch, short of a
             //! step of the zoom; see _zoomStep().
             float wheelSteps = 0.F;
+            std::chrono::steady_clock::time_point wheelTime;
             float pinchZoom = 1.F;
             std::shared_ptr<ftk::Observable<bool> > stopOnScrub;
             std::shared_ptr<ftk::Observable<bool> > scrub;
@@ -845,25 +847,40 @@ namespace tl
             p.mouse.mode = Private::MouseMode::None;
         }
 
+        namespace
+        {
+            //! The least time between steps of the zoom from the wheel.
+            const std::chrono::milliseconds wheelInterval(200);
+        }
+
         void TimelineWidget::scrollEvent(ftk::ScrollEvent& event)
         {
             FTK_P();
             if (p.itemOptions->get().inputEnabled)
             {
                 event.accept = true;
-                // A step of the zoom for each step of the wheel; a wheel that
+                // A step of the zoom for a step of the wheel, one at a time
+                // and no more often than a hand turning it notch by notch:
+                // a wheel spun sends many steps in one event, more the faster
+                // it goes, and a step of the zoom for each of them went from
+                // the framed view to the closest in one flick. A wheel that
                 // sends parts of a step adds up to one, and turned the other
-                // way starts again.
+                // way starts again; what comes too soon after a step is
+                // dropped, not kept for later.
                 if ((event.value.y > 0.F) != (p.wheelSteps > 0.F))
                 {
                     p.wheelSteps = 0.F;
                 }
                 p.wheelSteps += event.value.y;
-                const int steps = static_cast<int>(p.wheelSteps);
-                if (steps != 0)
+                if (std::abs(p.wheelSteps) >= 1.F)
                 {
-                    p.wheelSteps -= steps;
-                    _zoomStep(steps, event.pos);
+                    const auto now = std::chrono::steady_clock::now();
+                    if (now - p.wheelTime >= wheelInterval)
+                    {
+                        p.wheelTime = now;
+                        _zoomStep(p.wheelSteps > 0.F ? 1 : -1, event.pos);
+                    }
+                    p.wheelSteps = 0.F;
                 }
             }
         }
