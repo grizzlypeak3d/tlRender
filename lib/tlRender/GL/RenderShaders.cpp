@@ -165,7 +165,17 @@ namespace tl
                 "\n"
                 "void main()\n"
                 "{\n"
-                "    vec4 c = texture(textureSampler, fTexture);\n"
+                // The pixel under this one, itself: the coordinates are a
+                // little off its middle, the vertex buffer holding them in
+                // sixteen bits, and filtered there a black pixel beside a
+                // brighter one took a trace of it and was not marked
+                // (DJV #1015).
+                "    ivec2 size = textureSize(textureSampler, 0);\n"
+                "    ivec2 pixel = clamp(\n"
+                "        ivec2(floor(fTexture * vec2(size))),\n"
+                "        ivec2(0),\n"
+                "        size - ivec2(1));\n"
+                "    vec4 c = texelFetch(textureSampler, pixel, 0);\n"
                 // What is compared with the top and the bottom of the range:
                 // any channel is the largest above and the smallest below,
                 // all channels the other way around, and the luminance both.

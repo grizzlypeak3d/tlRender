@@ -36,6 +36,11 @@ namespace tl
     //! Get a box transformed by a matrix, to whole pixels.
     TL_TIMELINE_API ftk::Box2I xform(const ftk::Box2I&, const ftk::M44F&);
 
+    //! Get the edges of a box transformed by a matrix, where the matrix
+    //! puts them: the far edges are the far sides of the last pixels, and
+    //! none is rounded to a pixel.
+    TL_TIMELINE_API ftk::Box2F xformEdges(const ftk::Box2I&, const ftk::M44F&);
+
     // The color a picture is shown through, in the order it is applied, by
     // every renderer and the thumbnails:
     //

@@ -14,6 +14,8 @@
 #include <ftk/Core/Format.h>
 #include <ftk/Core/Math.h>
 
+#include <algorithm>
+
 namespace tl
 {
     namespace gl
@@ -1207,21 +1209,31 @@ namespace tl
                 // window, and its texture coordinates ran outside zero to one,
                 // where the vertex buffer's unsigned 16-bit coordinates clamp
                 // and stretched the warning away from the image.
-                const ftk::Box2I boxT = ftk::intersect(
-                    xform(box, vm),
-                    ftk::Box2I(0, 0, size.w, size.h));
-                if (boxT.w() <= 0 || boxT.h() <= 0)
+                //
+                // Its edges are where the picture's are, between pixels as
+                // often as on them, so the pixels the warning covers are the
+                // ones the picture was drawn to. Rounded to whole pixels, an
+                // edge through the middle of a row took in a row the picture
+                // had left, and the empty buffer there was marked as black:
+                // a line under a picture at half the zoom it fits the
+                // viewport at (DJV #1014).
+                const ftk::Box2F edges = xformEdges(box, vm);
+                const float bx0 = std::max(edges.min.x, 0.F);
+                const float by0 = std::max(edges.min.y, 0.F);
+                const float bx1 = std::min(edges.max.x, static_cast<float>(size.w));
+                const float by1 = std::min(edges.max.y, static_cast<float>(size.h));
+                if (bx1 <= bx0 || by1 <= by0)
                 {
                     continue;
                 }
-                const float x0 = rect.min.x + boxT.min.x;
-                const float y0 = rect.min.y + boxT.min.y;
-                const float x1 = rect.min.x + boxT.max.x + 1;
-                const float y1 = rect.min.y + boxT.max.y + 1;
-                const float u0 = boxT.min.x / static_cast<float>(size.w);
-                const float u1 = (boxT.max.x + 1) / static_cast<float>(size.w);
-                float v0 = boxT.min.y / static_cast<float>(size.h);
-                float v1 = (boxT.max.y + 1) / static_cast<float>(size.h);
+                const float x0 = rect.min.x + bx0;
+                const float y0 = rect.min.y + by0;
+                const float x1 = rect.min.x + bx1;
+                const float y1 = rect.min.y + by1;
+                const float u0 = bx0 / static_cast<float>(size.w);
+                const float u1 = bx1 / static_cast<float>(size.w);
+                float v0 = by0 / static_cast<float>(size.h);
+                float v1 = by1 / static_cast<float>(size.h);
                 if (flipV)
                 {
                     v0 = 1.F - v0;

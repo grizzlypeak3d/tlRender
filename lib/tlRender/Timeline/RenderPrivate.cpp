@@ -31,6 +31,13 @@ namespace tl
         return out;
     }
 
+    ftk::Box2F xformEdges(const ftk::Box2I& box, const ftk::M44F& vm)
+    {
+        const ftk::V3F v0 = vm * ftk::V3F(box.min.x, box.min.y, 0.F);
+        const ftk::V3F v1 = vm * ftk::V3F(box.max.x + 1, box.max.y + 1, 0.F);
+        return ftk::Box2F(ftk::V2F(v0.x, v0.y), ftk::V2F(v1.x, v1.y));
+    }
+
     std::vector<LookItem> getLayerFiles(
         const LUTOptions& lut,
         const std::vector<LookItem>& look)

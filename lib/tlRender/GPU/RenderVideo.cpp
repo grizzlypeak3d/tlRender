@@ -12,6 +12,7 @@
 #include <ftk/Core/Format.h>
 #include <ftk/Core/Math.h>
 
+#include <algorithm>
 #include <cmath>
 
 namespace tl
@@ -710,21 +711,25 @@ namespace tl
             uniforms.high = options.high;
             for (const auto& box : boxes)
             {
-                const ftk::Box2I boxT = ftk::intersect(
-                    xform(box, vm),
-                    ftk::Box2I(0, 0, size.w, size.h));
-                if (boxT.w() <= 0 || boxT.h() <= 0)
+                // The box's edges where the picture's are, as the OpenGL
+                // renderer has them (DJV #1014).
+                const ftk::Box2F edges = xformEdges(box, vm);
+                const float bx0 = std::max(edges.min.x, 0.F);
+                const float by0 = std::max(edges.min.y, 0.F);
+                const float bx1 = std::min(edges.max.x, static_cast<float>(size.w));
+                const float by1 = std::min(edges.max.y, static_cast<float>(size.h));
+                if (bx1 <= bx0 || by1 <= by0)
                 {
                     continue;
                 }
-                const float x0 = rect.min.x + boxT.min.x;
-                const float y0 = rect.min.y + boxT.min.y;
-                const float x1 = rect.min.x + boxT.max.x + 1;
-                const float y1 = rect.min.y + boxT.max.y + 1;
-                const float u0 = boxT.min.x / static_cast<float>(size.w);
-                const float u1 = (boxT.max.x + 1) / static_cast<float>(size.w);
-                float v0 = boxT.min.y / static_cast<float>(size.h);
-                float v1 = (boxT.max.y + 1) / static_cast<float>(size.h);
+                const float x0 = rect.min.x + bx0;
+                const float y0 = rect.min.y + by0;
+                const float x1 = rect.min.x + bx1;
+                const float y1 = rect.min.y + by1;
+                const float u0 = bx0 / static_cast<float>(size.w);
+                const float u1 = bx1 / static_cast<float>(size.w);
+                float v0 = by0 / static_cast<float>(size.h);
+                float v1 = by1 / static_cast<float>(size.h);
                 // The callers say whether to turn the texture over with
                 // OpenGL's buffers in mind, whose first row is the bottom
                 // one; here it is the top one.
@@ -745,7 +750,9 @@ namespace tl
                     getTransform(),
                     &uniforms,
                     sizeof(uniforms),
-                    { { texture, p.baseRender->getSampler(ftk::ImageFilter::Linear) } });
+                    // The pixel under this one, itself, and nothing of
+                    // its neighbors (DJV #1015).
+                    { { texture, p.baseRender->getSampler(ftk::ImageFilter::Nearest) } });
             }
         }
 

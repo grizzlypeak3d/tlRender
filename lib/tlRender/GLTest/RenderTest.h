@@ -30,6 +30,7 @@ namespace tl
             void _display();
             void _background();
             void _foreground();
+            void _clippingWarning();
             void _prims();
             void _oneToOne();
             void _yuvLevels();

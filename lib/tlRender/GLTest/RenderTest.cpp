@@ -100,6 +100,7 @@ namespace tl
             _display();
             _background();
             _foreground();
+            _clippingWarning();
             _prims();
             _oneToOne();
             _yuvLevels();
@@ -946,6 +947,192 @@ namespace tl
                 FTK_CHECK(white[0] > 230 && white[1] < 25 && white[2] < 25 && white[3] > 230);
                 const auto gray = warning(.5F);
                 FTK_CHECK(0 == gray[3]);
+            }
+        }
+
+        //! The clipping warning over a picture as a viewport draws it: the
+        //! picture into a buffer the size of the view, placed and zoomed,
+        //! and the warning from that buffer.
+        void RenderTest::_clippingWarning()
+        {
+            auto window = createWindow(_context);
+            auto render = gl::Render::create(
+                _context->getLogSystem(),
+                _context->getSystem<ftk::FontSystem>());
+            // As wide as a viewport is: the warning's texture coordinates
+            // are held in sixteen bits, which across a narrow view are fine
+            // enough to land on the middle of every pixel.
+            const ftk::Size2I viewSize(1920, 72);
+            const ftk::Size2I size(40, 24);
+            const std::vector<ftk::Box2I> boxes = { ftk::Box2I(0, 0, size.w, size.h) };
+
+            // Black, which is marked wherever it is; gray, which is not
+            // marked anywhere; and the two a pixel apart, where a black
+            // pixel has a brighter one on every side.
+            enum class Picture { Black, Gray, Checkers };
+            const auto createPicture = [&size](Picture picture)
+                {
+                    auto image = ftk::Image::create(size, ftk::ImageType::RGBA_U8);
+                    for (int y = 0; y < size.h; ++y)
+                    {
+                        uint8_t* p = image->getData() + y * size.w * 4;
+                        for (int x = 0; x < size.w; ++x)
+                        {
+                            uint8_t v = 0;
+                            switch (picture)
+                            {
+                            case Picture::Gray: v = 128; break;
+                            case Picture::Checkers: v = (x + y) % 2 ? 128 : 0; break;
+                            default: break;
+                            }
+                            p[x * 4 + 0] = v;
+                            p[x * 4 + 1] = v;
+                            p[x * 4 + 2] = v;
+                            p[x * 4 + 3] = 255;
+                        }
+                    }
+                    VideoLayer layer;
+                    layer.image = image;
+                    VideoFrame out;
+                    out.size = size;
+                    out.layers.push_back(layer);
+                    return out;
+                };
+
+            // Where a viewport puts a picture: at a whole pixel, at any
+            // zoom. Half the zoom a picture fits a view at is the one that
+            // puts an edge through the middle of a row or a column of
+            // pixels -- 24 rows over 12.5, 40 columns over 20.5 -- and that
+            // row or column is the picture's or it is not: the warning
+            // marked the row under a picture that had left it empty
+            // (DJV #1014).
+            struct View
+            {
+                ftk::V2I pos;
+                double zoom = 1.0;
+            };
+            const std::vector<View> views =
+            {
+                { ftk::V2I(7, 5), 1.0 },
+                { ftk::V2I(7, 5), 12.5 / 24.0 },
+                { ftk::V2I(7, 6), 36.5 / 24.0 },
+                { ftk::V2I(8, 5), 20.5 / 40.0 },
+                { ftk::V2I(8, 5), 60.5 / 40.0 },
+                { ftk::V2I(3, 9), .71 },
+                { ftk::V2I(3, 9), 1.42 },
+                { ftk::V2I(11, 2), 1.0 / 3.0 },
+                { ftk::V2I(-13, -9), 2.0 },
+                { ftk::V2I(-30, 20), 3.5 }
+            };
+
+            // Filtered, as a viewport's buffer is unless it is asked for
+            // otherwise: the warning reads the pixel under each of its own
+            // and nothing of the ones beside it, or a black pixel beside a
+            // brighter one is not marked (DJV #1015).
+            ftk::gl::OffscreenBufferOptions videoOptions;
+            videoOptions.colorFilters.minify = ftk::ImageFilter::Linear;
+            videoOptions.colorFilters.magnify = ftk::ImageFilter::Linear;
+            auto video = ftk::gl::OffscreenBuffer::create(
+                viewSize,
+                ftk::gl::TextureType::RGBA_U8,
+                videoOptions);
+            auto warning = ftk::gl::OffscreenBuffer::create(
+                viewSize,
+                ftk::gl::TextureType::RGBA_U8);
+            const auto pm = ftk::ortho(
+                0.F,
+                static_cast<float>(viewSize.w),
+                static_cast<float>(viewSize.h),
+                0.F,
+                -1.F,
+                1.F);
+            ClippingWarning options;
+            options.enabled = true;
+            glPixelStorei(GL_PACK_ALIGNMENT, 1);
+            for (const auto picture : { Picture::Black, Picture::Gray, Picture::Checkers })
+            {
+                const VideoFrame frame = createPicture(picture);
+                for (const auto& view : views)
+                {
+                    const ftk::M44F vm =
+                        ftk::translate(ftk::V3F(view.pos.x, view.pos.y, 0.F)) *
+                        ftk::scale(ftk::V3F(view.zoom, view.zoom, 1.F));
+                    std::vector<uint8_t> videoPixels(viewSize.w * viewSize.h * 4);
+                    {
+                        ftk::gl::OffscreenBufferBinding binding(video);
+                        render->begin(viewSize);
+                        render->clearViewport(ftk::Color4F(0.F, 0.F, 0.F, 0.F));
+                        render->setTransform(pm * vm);
+                        render->drawVideo({ frame }, boxes);
+                        render->end();
+                        glReadPixels(
+                            0,
+                            0,
+                            viewSize.w,
+                            viewSize.h,
+                            GL_RGBA,
+                            GL_UNSIGNED_BYTE,
+                            videoPixels.data());
+                    }
+                    std::vector<uint8_t> warningPixels(viewSize.w * viewSize.h * 4);
+                    {
+                        ftk::gl::OffscreenBufferBinding binding(warning);
+                        render->begin(viewSize);
+                        render->clearViewport(ftk::Color4F(0.F, 0.F, 0.F, 0.F));
+                        render->setTransform(pm);
+                        render->drawClippingWarning(
+                            video->getColorID(),
+                            ftk::Box2I(ftk::V2I(), viewSize),
+                            true,
+                            boxes,
+                            vm,
+                            options);
+                        render->end();
+                        glReadPixels(
+                            0,
+                            0,
+                            viewSize.w,
+                            viewSize.h,
+                            GL_RGBA,
+                            GL_UNSIGNED_BYTE,
+                            warningPixels.data());
+                    }
+                    // A pixel is marked when the picture was drawn to it
+                    // and left black there, and no other is.
+                    int covered = 0;
+                    int marked = 0;
+                    int wrong = 0;
+                    for (size_t i = 0; i < videoPixels.size(); i += 4)
+                    {
+                        const bool pixelCovered = videoPixels[i + 3] > 0;
+                        const bool pixelBlack =
+                            0 == videoPixels[i] ||
+                            0 == videoPixels[i + 1] ||
+                            0 == videoPixels[i + 2];
+                        const bool pixelMarked = warningPixels[i + 3] > 0;
+                        covered += pixelCovered ? 1 : 0;
+                        marked += pixelMarked ? 1 : 0;
+                        wrong += pixelMarked != (pixelCovered && pixelBlack) ? 1 : 0;
+                    }
+                    _print(ftk::Format("Clipping warning, picture {0} at {1} zoomed {2}: "
+                        "{3} pixels drawn, {4} marked, {5} wrong").
+                        arg(static_cast<int>(picture)).
+                        arg(view.pos).
+                        arg(view.zoom).
+                        arg(covered).
+                        arg(marked).
+                        arg(wrong));
+                    FTK_CHECK(covered > 0);
+                    FTK_CHECK(0 == wrong);
+                    if (Picture::Black == picture)
+                    {
+                        FTK_CHECK(marked == covered);
+                    }
+                    else if (Picture::Gray == picture)
+                    {
+                        FTK_CHECK(0 == marked);
+                    }
+                }
             }
         }
 
