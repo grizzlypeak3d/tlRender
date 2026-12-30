@@ -461,6 +461,15 @@ namespace tl
         //! Set the audio channels mute.
         TL_TIMELINE_API void setChannelMute(const std::vector<bool>&);
 
+        //! Get the audio levels: the peak of each channel of the audio
+        //! played since the last tick, after the volume and the mutes, as a
+        //! fraction of full scale. A channel at one or more is clipping.
+        //! The levels are zero while nothing plays.
+        TL_TIMELINE_API const std::vector<float>& getAudioLevels() const;
+
+        //! Observe the audio levels.
+        TL_TIMELINE_API std::shared_ptr<ftk::IObservableList<float> > observeAudioLevels() const;
+
         //! Get the audio sync offset (in seconds).
         TL_TIMELINE_API double getAudioOffset() const;
 

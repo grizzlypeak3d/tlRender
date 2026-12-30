@@ -78,6 +78,16 @@ namespace tl
         }
     }
 
+    const std::vector<float>& Player::getAudioLevels() const
+    {
+        return _p->audioLevels->get();
+    }
+
+    std::shared_ptr<ftk::IObservableList<float> > Player::observeAudioLevels() const
+    {
+        return _p->audioLevels;
+    }
+
     const std::vector<bool>& Player::getChannelMute() const
     {
         return _p->channelMute->get();
@@ -795,6 +805,14 @@ namespace tl
                         audioThread.channelVolumesPrev.begin());
                     uint8_t* audio = audioThread.mix.data();
 
+                    // The levels, of what is heard: after the volume and
+                    // the mutes, a channel of the source each.
+                    if (audioThread.peaks.size() != static_cast<size_t>(inputInfo.channelCount))
+                    {
+                        audioThread.peaks.assign(inputInfo.channelCount, 0.F);
+                    }
+                    peakAudio(audio, inputInfo, frames, audioThread.peaks.data());
+
                     // Reverse the audio.
                     if (reverse)
                     {
@@ -882,6 +900,15 @@ namespace tl
                     inputInfo.sampleRate * speedRatio *
                     (Playback::Forward == state.playback ? 1.0 : -1.0);
                 audioMutex.outputLatency = audioThread.outputLatency;
+                if (audioMutex.peaks.size() != audioThread.peaks.size())
+                {
+                    audioMutex.peaks.assign(audioThread.peaks.size(), 0.F);
+                }
+                for (size_t c = 0; c < audioThread.peaks.size(); ++c)
+                {
+                    audioMutex.peaks[c] = std::max(audioMutex.peaks[c], audioThread.peaks[c]);
+                    audioThread.peaks[c] = 0.F;
+                }
             }
         }
 

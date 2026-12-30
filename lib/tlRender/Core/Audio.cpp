@@ -12,6 +12,8 @@
 
 #include <array>
 #include <atomic>
+#include <cmath>
+#include <limits>
 #include <sstream>
 
 namespace tl
@@ -322,6 +324,78 @@ namespace tl
             break;
         case AudioType::F64:
             mixF<double>(in, inCount, out, channelVolumesStart, channelVolumesEnd, info.channelCount, sampleCount);
+            break;
+        default: break;
+        }
+    }
+
+    namespace
+    {
+        template<typename T>
+        void peakI(
+            const uint8_t* in,
+            int            channelCount,
+            size_t         sampleCount,
+            float*         peaks)
+        {
+            const T* inP = reinterpret_cast<const T*>(in);
+            const double scale = 1.0 / static_cast<double>(std::numeric_limits<T>::max());
+            for (int j = 0; j < channelCount; ++j)
+            {
+                // Either side of zero, in a type that holds the lowest
+                // value's size, which is one more than the highest.
+                int64_t peak = 0;
+                for (size_t i = 0; i < sampleCount; ++i)
+                {
+                    const int64_t v = inP[i * channelCount + j];
+                    peak = std::max(peak, v < 0 ? -v : v);
+                }
+                peaks[j] = std::max(peaks[j], static_cast<float>(peak * scale));
+            }
+        }
+
+        template<typename T>
+        void peakF(
+            const uint8_t* in,
+            int            channelCount,
+            size_t         sampleCount,
+            float*         peaks)
+        {
+            const T* inP = reinterpret_cast<const T*>(in);
+            for (int j = 0; j < channelCount; ++j)
+            {
+                T peak = static_cast<T>(0);
+                for (size_t i = 0; i < sampleCount; ++i)
+                {
+                    peak = std::max(peak, std::abs(inP[i * channelCount + j]));
+                }
+                peaks[j] = std::max(peaks[j], static_cast<float>(peak));
+            }
+        }
+    }
+
+    void peakAudio(
+        const uint8_t* in,
+        const AudioInfo& info,
+        size_t sampleCount,
+        float* peaks)
+    {
+        switch (info.type)
+        {
+        case AudioType::S8:
+            peakI<int8_t>(in, info.channelCount, sampleCount, peaks);
+            break;
+        case AudioType::S16:
+            peakI<int16_t>(in, info.channelCount, sampleCount, peaks);
+            break;
+        case AudioType::S32:
+            peakI<int32_t>(in, info.channelCount, sampleCount, peaks);
+            break;
+        case AudioType::F32:
+            peakF<float>(in, info.channelCount, sampleCount, peaks);
+            break;
+        case AudioType::F64:
+            peakF<double>(in, info.channelCount, sampleCount, peaks);
             break;
         default: break;
         }

@@ -9,7 +9,9 @@
 #include <ftk/Core/Context.h>
 #include <ftk/Core/Format.h>
 
+#include <cmath>
 #include <cstring>
+#include <limits>
 #include <strstream>
 
 namespace tl
@@ -32,6 +34,7 @@ namespace tl
             _audio();
             _combine();
             _mix();
+            _peak();
             _reverse();
             _convert();
             _move();
@@ -254,6 +257,72 @@ namespace tl
                 FTK_CHECK(500 == outI[1]);
                 FTK_CHECK(250 == outI[2]);
                 FTK_CHECK(0 == outI[3]);
+            }
+        }
+
+        void AudioTest::_peak()
+        {
+            // The largest sample of each channel either side of zero, as a
+            // fraction of full scale, whatever the type.
+            {
+                const AudioInfo info(2, AudioType::S16, 48000);
+                const std::vector<int16_t> in =
+                {
+                    0, 100,
+                    -16384, 200,
+                    8000, -32768,
+                    -1, 32767
+                };
+                std::vector<float> peaks(2, 0.F);
+                peakAudio(reinterpret_cast<const uint8_t*>(in.data()), info, 4, peaks.data());
+                FTK_CHECK(std::abs(peaks[0] - 16384.F / 32767.F) < .0001F);
+                // The lowest value is one more than full scale.
+                FTK_CHECK(peaks[1] >= 1.F);
+
+                // A peak keeps the greater of what it holds and what is
+                // found: a quieter buffer leaves it, a louder one raises it.
+                const std::vector<int16_t> quiet = { 10, 10, -10, 10 };
+                peakAudio(reinterpret_cast<const uint8_t*>(quiet.data()), info, 2, peaks.data());
+                FTK_CHECK(std::abs(peaks[0] - 16384.F / 32767.F) < .0001F);
+                const std::vector<int16_t> loud = { 32767, 0 };
+                peakAudio(reinterpret_cast<const uint8_t*>(loud.data()), info, 1, peaks.data());
+                FTK_CHECK(1.F == peaks[0]);
+            }
+            {
+                const AudioInfo info(1, AudioType::S8, 48000);
+                const std::vector<int8_t> in = { 0, -64, 32 };
+                std::vector<float> peaks(1, 0.F);
+                peakAudio(reinterpret_cast<const uint8_t*>(in.data()), info, 3, peaks.data());
+                FTK_CHECK(std::abs(peaks[0] - 64.F / 127.F) < .0001F);
+            }
+            {
+                const AudioInfo info(1, AudioType::S32, 48000);
+                const std::vector<int32_t> in = { 0, std::numeric_limits<int32_t>::min(), 5 };
+                std::vector<float> peaks(1, 0.F);
+                peakAudio(reinterpret_cast<const uint8_t*>(in.data()), info, 3, peaks.data());
+                FTK_CHECK(peaks[0] >= 1.F);
+            }
+            {
+                // Floating point goes past full scale, which is where it
+                // clips.
+                const AudioInfo info(3, AudioType::F32, 48000);
+                const std::vector<float> in =
+                {
+                    0.F, -.5F, 1.5F,
+                    .25F, .1F, -.2F
+                };
+                std::vector<float> peaks(3, 0.F);
+                peakAudio(reinterpret_cast<const uint8_t*>(in.data()), info, 2, peaks.data());
+                FTK_CHECK(.25F == peaks[0]);
+                FTK_CHECK(.5F == peaks[1]);
+                FTK_CHECK(1.5F == peaks[2]);
+            }
+            {
+                const AudioInfo info(1, AudioType::F64, 48000);
+                const std::vector<double> in = { .125, -.75 };
+                std::vector<float> peaks(1, 0.F);
+                peakAudio(reinterpret_cast<const uint8_t*>(in.data()), info, 2, peaks.data());
+                FTK_CHECK(.75F == peaks[0]);
             }
         }
 

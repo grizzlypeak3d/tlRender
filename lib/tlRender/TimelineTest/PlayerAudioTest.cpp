@@ -13,6 +13,7 @@
 #include <ftk/Core/Format.h>
 #include <ftk/Core/Time.h>
 
+#include <algorithm>
 #include <cmath>
 #include <cstdlib>
 #include <cstring>
@@ -80,6 +81,98 @@ namespace tl
         void PlayerAudioTest::run()
         {
             _tone();
+            _levels();
+        }
+
+        //! The audio levels are the peaks of what is heard: the tone's
+        //! amplitude on each channel while it plays, less with the volume
+        //! down, nothing on a muted channel, and nothing once it stops.
+        void PlayerAudioTest::_levels()
+        {
+            // The device that writes to a file, as the tone's test has: a
+            // real one would play the tone out loud.
+            auto audioSystem = _context->getSystem<AudioSystem>();
+            if (!audioSystem || audioSystem->getCurrentDriver() != "disk")
+            {
+                _print("Skipped: needs SDL_AUDIO_DRIVER=disk");
+                return;
+            }
+            const std::filesystem::path wav = _getTempDir() / "PlayerAudioLevelsTest.wav";
+            const ftk::Path wavPath(wav.string());
+            if (!_context->getSystem<ReadSystem>()->getPlugin(wavPath))
+            {
+                _print("Skipped: no WAV reader");
+                return;
+            }
+            writeTone(wav);
+            auto timeline = Timeline::create(_context, wavPath);
+            auto player = Player::create(_context, timeline);
+            FTK_CHECK(player->getIOInfo().audio.isValid());
+
+            // A level for each channel of the file, and none before it
+            // plays.
+            FTK_CHECK(2 == player->getAudioLevels().size());
+            FTK_CHECK(std::vector<float>({ 0.F, 0.F }) == player->getAudioLevels());
+
+            // The highest level seen on each channel over a while.
+            const auto listen = [this, &player](double seconds)
+            {
+                std::vector<float> out(2, 0.F);
+                const auto t0 = std::chrono::steady_clock::now();
+                while (std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count() < seconds)
+                {
+                    _context->tick();
+                    const auto& levels = player->getAudioLevels();
+                    for (size_t i = 0; i < levels.size() && i < out.size(); ++i)
+                    {
+                        out[i] = std::max(out[i], levels[i]);
+                    }
+                    ftk::sleep(std::chrono::milliseconds(5));
+                }
+                return out;
+            };
+            for (int i = 0; i < 200; ++i)
+            {
+                listen(.05);
+                double cached = 0.0;
+                for (const auto& range : player->observeCacheInfo()->get().audio)
+                {
+                    cached += range.duration().rescaled_to(1.0).value();
+                }
+                if (cached >= toneSeconds - 1)
+                {
+                    break;
+                }
+            }
+
+            player->forward();
+            listen(.5);
+            const auto full = listen(.5);
+            player->setVolume(.5F);
+            listen(.5);
+            const auto half = listen(.5);
+            player->setVolume(1.F);
+            player->setChannelMute({ true, false });
+            listen(.5);
+            const auto muted = listen(.5);
+            player->stop();
+            listen(.5);
+            const auto stopped = listen(.25);
+            _print(ftk::Format("Levels: {0} {1}, at half volume {2} {3}, "
+                "first channel muted {4} {5}, stopped {6} {7}").
+                arg(full[0], 3).arg(full[1], 3).
+                arg(half[0], 3).arg(half[1], 3).
+                arg(muted[0], 3).arg(muted[1], 3).
+                arg(stopped[0], 3).arg(stopped[1], 3));
+            for (int c = 0; c < 2; ++c)
+            {
+                FTK_CHECK(std::abs(full[c] - toneAmplitude) < .01);
+                FTK_CHECK(std::abs(half[c] - toneAmplitude / 2.0) < .01);
+                FTK_CHECK(0.F == stopped[c]);
+            }
+            FTK_CHECK(muted[0] < .001F);
+            FTK_CHECK(std::abs(muted[1] - toneAmplitude) < .01);
+            std::filesystem::remove(wav);
         }
 
         void PlayerAudioTest::_tone()

@@ -211,6 +211,8 @@ namespace tl
                 .def_prop_ro("observeMute", &Player::observeMute)
                 .def_prop_rw("channelMute", &Player::getChannelMute, &Player::setChannelMute)
                 .def_prop_ro("observeChannelMute", &Player::observeChannelMute)
+                .def_prop_ro("audioLevels", &Player::getAudioLevels)
+                .def_prop_ro("observeAudioLevels", &Player::observeAudioLevels)
                 .def_prop_rw("audioOffset", &Player::getAudioOffset, &Player::setAudioOffset)
                 .def_prop_ro("observeAudioOffset", &Player::observeAudioOffset)
                 .def_prop_ro("getCurrentAudio", &Player::getCurrentAudio)

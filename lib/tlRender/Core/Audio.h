@@ -174,6 +174,17 @@ namespace tl
         const AudioInfo&,
         size_t sampleCount);
 
+    //! Get the peak level of each channel: the largest sample, either side
+    //! of zero, as a fraction of full scale. A peak is one value for each
+    //! channel, and keeps the greater of what it holds and what is found,
+    //! so the peak of several buffers is the peak of them all. Nothing is
+    //! allocated.
+    TL_CORE_API void peakAudio(
+        const uint8_t* in,
+        const AudioInfo&,
+        size_t sampleCount,
+        float* peaks);
+
     //! Reverse audio.
     TL_CORE_API std::shared_ptr<Audio> reverseAudio(const std::shared_ptr<Audio>&);
 

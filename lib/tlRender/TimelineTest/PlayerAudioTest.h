@@ -28,6 +28,7 @@ namespace tl
 
         private:
             void _tone();
+            void _levels();
         };
     }
 }

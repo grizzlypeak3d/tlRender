@@ -149,6 +149,7 @@ namespace tl
         std::shared_ptr<ftk::Observable<float> > volume;
         std::shared_ptr<ftk::Observable<bool> > mute;
         std::shared_ptr<ftk::ObservableList<bool> > channelMute;
+        std::shared_ptr<ftk::ObservableList<float> > audioLevels;
         std::shared_ptr<ftk::Observable<double> > audioOffset;
         std::shared_ptr<ftk::ObservableList<AudioFrame> > currentAudioFrame;
         std::shared_ptr<ftk::Observable<PlayerCacheOptions> > cacheOptions;
@@ -350,6 +351,10 @@ namespace tl
             // main thread to log when it changes.
             double outputLatency = 0.0;
 
+            // The peak level of each channel of what the callback has mixed
+            // since the main thread last took them, which empties them.
+            std::vector<float> peaks;
+
             std::mutex mutex;
         };
         AudioMutex audioMutex;
@@ -433,6 +438,8 @@ namespace tl
             std::vector<float> channelVolumesPrev;
             std::vector<uint8_t> mix;
             std::vector<uint8_t> reverse;
+            // The peak level of each channel of this callback's mixes.
+            std::vector<float> peaks;
 
             // Resampled audio waiting for the device, in its format.
             std::vector<uint8_t> fifo;

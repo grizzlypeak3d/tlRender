@@ -34,6 +34,7 @@ namespace tl
             void _audio();
             void _combine();
             void _mix();
+            void _peak();
             void _reverse();
             void _convert();
             void _move();

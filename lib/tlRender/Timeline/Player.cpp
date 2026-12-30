@@ -147,6 +147,8 @@ namespace tl
         p.volume = ftk::Observable<float>::create(1.F);
         p.mute = ftk::Observable<bool>::create(false);
         p.channelMute = ftk::ObservableList<bool>::create();
+        p.audioLevels = ftk::ObservableList<float>::create(
+            std::vector<float>(p.sourceAudioInfo.channelCount, 0.F));
         p.audioOffset = ftk::Observable<double>::create(0.0);
         p.currentAudioFrame = ftk::ObservableList<AudioFrame>::create();
         p.cacheOptions = ftk::Observable<PlayerCacheOptions>::create(playerOptions.cache);
@@ -1232,6 +1234,22 @@ namespace tl
     void Player::_tick()
     {
         FTK_P();
+
+        // The audio levels: what the callback has mixed since the last
+        // tick, and nothing when it has mixed nothing.
+        if (p.sourceAudioInfo.channelCount > 0)
+        {
+            std::vector<float> levels(p.sourceAudioInfo.channelCount, 0.F);
+            {
+                std::unique_lock<std::mutex> lock(p.audioMutex.mutex);
+                if (p.audioMutex.peaks.size() == levels.size())
+                {
+                    levels.swap(p.audioMutex.peaks);
+                    p.audioMutex.peaks.assign(levels.size(), 0.F);
+                }
+            }
+            p.audioLevels->setIfChanged(levels);
+        }
 
         // The pre-roll: the clock is held while the cache fills ahead of
         // the playhead, for as long as the options ask, at a start or a
