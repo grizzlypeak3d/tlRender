@@ -692,6 +692,11 @@ namespace tl
             setViewPosAndZoom(pos, zoomClamped);
         }
 
+        ftk::Size2I Viewport::getRenderSize() const
+        {
+            return _getRenderSize();
+        }
+
         bool Viewport::hasFrameView() const
         {
             return _p->frameView->get();
@@ -2406,7 +2411,7 @@ namespace tl
         {
             FTK_P();
             const auto& displayOptions = p.displayOptions->get();
-            return getRenderSize(
+            return tl::getRenderSize(
                 p.compareOptions->get(),
                 !displayOptions.empty() ? displayOptions.front().aspectRatio : AspectRatioOptions(),
                 p.videoFrame);

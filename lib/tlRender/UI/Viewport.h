@@ -270,6 +270,11 @@ namespace tl
             //! Set the view zoom range.
             TL_UI_API void setZoomRange(const ftk::RangeD&);
 
+            //! Get the size of what the view shows at a zoom of one: the
+            //! picture, or the pictures of a comparison as they are
+            //! arranged.
+            TL_UI_API ftk::Size2I getRenderSize() const;
+
             //! Get whether the view is framed automatically.
             TL_UI_API bool hasFrameView() const;
 
