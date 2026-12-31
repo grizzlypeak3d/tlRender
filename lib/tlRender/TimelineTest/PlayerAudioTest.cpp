@@ -172,7 +172,6 @@ namespace tl
             }
             FTK_CHECK(muted[0] < .001F);
             FTK_CHECK(std::abs(muted[1] - toneAmplitude) < .01);
-            std::filesystem::remove(wav);
         }
 
         void PlayerAudioTest::_tone()
