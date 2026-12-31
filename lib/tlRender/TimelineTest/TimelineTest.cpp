@@ -2133,6 +2133,151 @@ namespace tl
                         FTK_CHECK(wideTimeline->getMediaTimeMap().isIdentity());
                     }
 
+                    // A frame step reads every so many frames of a sequence
+                    // that has them all, and the frames between are missing
+                    // though they are on disk.
+                    {
+                        const ftk::Path stepPath(
+                            ftk::fromFileSystem(_getTempDir() / "TimelineStep.0001.png"));
+                        auto stepWrite = writeSystem->write(stepPath, writeInfo);
+                        for (int64_t frame = 1; frame <= 10; ++frame)
+                        {
+                            stepWrite->writeVideo(
+                                OTIO_NS::RationalTime(
+                                    static_cast<double>(frame), 24.0),
+                                ftk::Image::create(writeInfo.video[0]));
+                        }
+                        stepWrite.reset();
+                        ftk::Path statedPath(stepPath);
+                        statedPath.setFrames(ftk::RangeI64(1, 10));
+                        const auto time = [](double value)
+                        {
+                            return OTIO_NS::RationalTime(value, 24.0);
+                        };
+
+                        // With nothing said about the frames left out they
+                        // are skipped rather than each being an error:
+                        // frames 1, 4, 7 and 10, end to end.
+                        for (const std::string policy : { "", "Error", "Skip" })
+                        {
+                            Options options;
+                            options.ioOptions["SeqIO/Step"] = "3";
+                            if (!policy.empty())
+                            {
+                                options.ioOptions["SeqIO/MissingFrames"] = policy;
+                            }
+                            auto timeline = Timeline::create(
+                                _context, statedPath, options);
+                            _print(ftk::Format("Frame step of 3 over 10 frames, policy \"{0}\": {1} frames").
+                                arg(policy).
+                                arg(timeline->getTimeRange().duration().value()));
+                            FTK_CHECK(4 == timeline->getTimeRange().duration().value());
+                            const std::vector<std::pair<double, int64_t> > kept =
+                            {
+                                { 1.0, 1 }, { 2.0, 4 }, { 3.0, 7 }, { 4.0, 10 }
+                            };
+                            for (const auto& i : kept)
+                            {
+                                const auto frame = timeline->getMediaFrame(time(i.first));
+                                FTK_CHECK(frame.has_value());
+                                FTK_CHECK(i.second == frame.value());
+                                auto request = timeline->getVideo(time(i.first));
+                                const auto video = request.future.get();
+                                FTK_CHECK(video.layers[0].image);
+                                FTK_CHECK(!video.layers[0].missing);
+                            }
+                            FTK_CHECK(0 == timeline->getReadErrorCount());
+                        }
+
+                        // Gaps keeps each frame at its own time.
+                        {
+                            Options options;
+                            options.ioOptions["SeqIO/Step"] = "3";
+                            options.ioOptions["SeqIO/MissingFrames"] =
+                                to_string(MissingFrames::Gaps);
+                            auto timeline = Timeline::create(
+                                _context, statedPath, options);
+                            FTK_CHECK(10 == timeline->getTimeRange().duration().value());
+                            for (int64_t frame : { 1, 4, 7, 10 })
+                            {
+                                const auto at = timeline->getMediaFrame(
+                                    time(static_cast<double>(frame)));
+                                FTK_CHECK(at.has_value());
+                                FTK_CHECK(frame == at.value());
+                            }
+                            for (int64_t frame : { 2, 3, 5, 6, 8, 9 })
+                            {
+                                FTK_CHECK(!timeline->getMediaFrame(
+                                    time(static_cast<double>(frame))).has_value());
+                            }
+                        }
+
+                        // Hold repeats the frame of the step before, and
+                        // Black stands in, for a frame that is on disk.
+                        {
+                            Options options;
+                            options.ioOptions["SeqIO/Step"] = "3";
+                            options.ioOptions["SeqIO/MissingFrames"] =
+                                to_string(MissingFrames::Hold);
+                            auto timeline = Timeline::create(
+                                _context, statedPath, options);
+                            FTK_CHECK(10 == timeline->getTimeRange().duration().value());
+                            const std::vector<std::pair<int64_t, int64_t> > held =
+                            {
+                                { 1, 1 }, { 2, 1 }, { 3, 1 }, { 4, 4 }, { 6, 4 },
+                                { 7, 7 }, { 9, 7 }, { 10, 10 }
+                            };
+                            for (const auto& i : held)
+                            {
+                                auto request = timeline->getVideo(
+                                    time(static_cast<double>(i.first)));
+                                const auto video = request.future.get();
+                                FTK_CHECK(video.layers[0].image);
+                                FTK_CHECK((i.first != i.second) == video.layers[0].missing);
+                                if (i.first != i.second)
+                                {
+                                    FTK_CHECK(video.layers[0].heldFrom.has_value());
+                                    FTK_CHECK(i.second == video.layers[0].heldFrom.value());
+                                }
+                            }
+                            FTK_CHECK(0 == timeline->getReadErrorCount());
+
+                            options.ioOptions["SeqIO/MissingFrames"] =
+                                to_string(MissingFrames::Black);
+                            auto black = Timeline::create(
+                                _context, statedPath, options);
+                            auto kept = black->getVideo(time(4.0)).future.get();
+                            FTK_CHECK(!kept.layers[0].missing);
+                            auto left = black->getVideo(time(5.0)).future.get();
+                            FTK_CHECK(left.layers[0].missing);
+                            FTK_CHECK(!left.layers[0].heldFrom.has_value());
+                            FTK_CHECK(0 == black->getReadErrorCount());
+                        }
+
+                        // The step counts from the first frame of the range
+                        // that was asked for: 2, 6 and 10 of frames 2 to 10.
+                        {
+                            ftk::Path fromTwo(stepPath);
+                            fromTwo.setFrames(ftk::RangeI64(2, 10));
+                            Options options;
+                            options.ioOptions["SeqIO/Step"] = "4";
+                            auto timeline = Timeline::create(
+                                _context, fromTwo, options);
+                            FTK_CHECK(3 == timeline->getTimeRange().duration().value());
+                            const auto frame = timeline->getMediaFrame(time(3.0));
+                            FTK_CHECK(frame.has_value());
+                            FTK_CHECK(6 == frame.value());
+                        }
+
+                        // A step of one, or none, reads every frame.
+                        FTK_CHECK(1 == getStep(IOOptions()));
+                        FTK_CHECK(1 == getStep({ { "SeqIO/Step", "0" } }));
+                        FTK_CHECK(10 == getStep({ { "SeqIO/Step", "10" } }));
+                        FTK_CHECK(isStepFrame(11, 1, 10));
+                        FTK_CHECK(!isStepFrame(12, 1, 10));
+                        FTK_CHECK(isStepFrame(12, 1, 1));
+                    }
+
                     // Without a structural policy a timeline time is the frame
                     // number.
                     {

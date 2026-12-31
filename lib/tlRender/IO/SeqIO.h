@@ -67,6 +67,16 @@ namespace tl
     //! Get the missing frame policy from the options.
     TL_IO_API MissingFrames getMissingFrames(const IOOptions&);
 
+    //! Get the frame step from the options ("SeqIO/Step"): of a sequence
+    //! read with a step of ten, every tenth frame is its own, counted from
+    //! its first, and the frames between are missing whatever is on disk.
+    //! Without it, or below two, every frame is read.
+    TL_IO_API int getStep(const IOOptions&);
+
+    //! Get whether a frame is one a sequence starting at the given frame
+    //! has, with the given step.
+    TL_IO_API bool isStepFrame(int64_t frame, int64_t start, int step);
+
     //! Base class for image sequence writers.
     class TL_IO_API_TYPE ISeqWrite : public IWrite
     {

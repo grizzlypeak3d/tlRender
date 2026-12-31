@@ -347,7 +347,8 @@ namespace tl
         // options this was created with are the base of the merge, so a
         // caller that says nothing still gets what the media asked for.
         MissingFrames missingFrames = getMissingFrames(merged);
-        if (isStructural(missingFrames))
+        const bool structural = isStructural(missingFrames);
+        if (structural)
         {
             // Structure decided those, and it laid clips only over frames that
             // are there, so one that will not read here is a real failure
@@ -436,6 +437,38 @@ namespace tl
         {
             return _readCached(
                 _path.getFileName(true), nullptr, time, merged);
+        }
+
+        // A frame the step leaves out is missing whatever is on disk, and
+        // is not read. Under a structural policy no clip covers one.
+        const int step = getStep(merged);
+        if (!structural && !isStepFrame(frame, _startFrame, step))
+        {
+            switch (missingFrames)
+            {
+            case MissingFrames::Hold:
+            {
+                const int64_t held = frame - (frame - _startFrame) % step;
+                try
+                {
+                    VideoData out = _readCached(
+                        _path.getFrame(held, true), nullptr, time, merged);
+                    out.missing = true;
+                    out.heldFrom = held;
+                    return out;
+                }
+                catch (const std::exception&)
+                {
+                    return _missingVideo(time, missingFrames);
+                }
+            }
+            case MissingFrames::Black:
+                return _missingVideo(time, missingFrames);
+            default:
+                throw std::runtime_error(
+                    ftk::Format("Frame left out by the frame step: \"{0}\"").
+                    arg(_path.getFrame(frame, true)).str());
+            }
         }
 
         try

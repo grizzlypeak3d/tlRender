@@ -9,6 +9,7 @@
 
 #include <algorithm>
 #include <array>
+#include <cstdlib>
 #include <sstream>
 #include <thread>
 
@@ -48,6 +49,21 @@ namespace tl
             from_string(i->second, out);
         }
         return out;
+    }
+
+    int getStep(const IOOptions& value)
+    {
+        int out = 1;
+        if (const auto i = value.find("SeqIO/Step"); i != value.end())
+        {
+            out = std::max(1, std::atoi(i->second.c_str()));
+        }
+        return out;
+    }
+
+    bool isStepFrame(int64_t frame, int64_t start, int step)
+    {
+        return step < 2 || frame < start || 0 == (frame - start) % step;
     }
 
     void to_json(nlohmann::json& json, const SeqOptions& value)

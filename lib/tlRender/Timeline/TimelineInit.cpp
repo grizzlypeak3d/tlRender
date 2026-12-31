@@ -77,7 +77,8 @@ namespace tl
         std::vector<ftk::RangeI64> getRuns(
             const ftk::Path& path,
             const ftk::RangeI64& within,
-            const ftk::PathOptions& pathOptions)
+            const ftk::PathOptions& pathOptions,
+            int step)
         {
             std::vector<ftk::RangeI64> out;
             auto frames = ftk::toFrames(ftk::findSeq(path, pathOptions));
@@ -88,6 +89,11 @@ namespace tl
                 {
                     // Outside the range asked for, so not this sequence's
                     // business even though it sits beside it on disk.
+                    continue;
+                }
+                if (!isStepFrame(frame, within.min(), step))
+                {
+                    // Left out by the step, though it is there.
                     continue;
                 }
                 if (!out.empty() && out.back().max() + 1 == frame)
@@ -325,8 +331,16 @@ namespace tl
             {
                 startTime = info.videoTime->start_time();
                 const double rate = info.videoTime->duration().rate();
-                const MissingFrames missingFrames =
+                // A step leaves frames out on purpose. With nothing said
+                // about what to show in their place they are skipped: an
+                // error for each is not what was asked for.
+                const int step = getStep(options.ioOptions);
+                MissingFrames missingFrames =
                     getMissingFrames(options.ioOptions);
+                if (step > 1 && MissingFrames::Error == missingFrames)
+                {
+                    missingFrames = MissingFrames::Skip;
+                }
 
                 // Every clip names the whole sequence over the whole range it
                 // covers, whatever the clip itself takes out of it. They are
@@ -381,7 +395,8 @@ namespace tl
                     runs = getRuns(
                         path,
                         path.getFrames().value(),
-                        options.pathOptions);
+                        options.pathOptions,
+                        step);
                 }
 
                 videoTrack = new OTIO_NS::Track(
