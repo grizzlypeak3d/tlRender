@@ -336,9 +336,32 @@ namespace tl
             //!   every frame stalls the playback being sampled.
             TL_UI_API ftk::Color4F getColorSample(const ftk::V2I&);
 
+            //! Sample the average color of a box of the viewport, in its
+            //! own coordinates, read back as getColorSample() reads one
+            //! position.
+            TL_UI_API ftk::Color4F getColorSampleAverage(const ftk::Box2I&);
+
             //! Observe the sample position, in the viewport's own
             //! coordinates.
             TL_UI_API std::shared_ptr<ftk::IObservable<ftk::V2I> > observeSamplePos() const;
+
+            //! Get the sample size: how many pixels of the picture across
+            //! and down the color sample is the average of. One is the
+            //! pixel under the sample position alone.
+            TL_UI_API int getSampleSize() const;
+
+            //! Observe the sample size.
+            TL_UI_API std::shared_ptr<ftk::IObservable<int> > observeSampleSize() const;
+
+            //! Set the sample size.
+            TL_UI_API void setSampleSize(int);
+
+            //! Get the box of the viewport, in its own coordinates, that
+            //! the color sample is the average of: the pixels of the
+            //! picture around the sample position, as many as the sample
+            //! size, as they are drawn. Unset when the position is not over
+            //! an image.
+            TL_UI_API std::optional<ftk::Box2I> getSampleBox() const;
 
             //! Observe picking. Unset when the position is not over an
             //! image, where there is no pixel to name.

@@ -235,6 +235,13 @@ namespace tl
                 .def_prop_ro(
                     "observeSamplePos",
                     &Viewport::observeSamplePos)
+                .def_prop_rw(
+                    "sampleSize",
+                    &Viewport::getSampleSize,
+                    &Viewport::setSampleSize)
+                .def_prop_ro(
+                    "observeSampleSize",
+                    &Viewport::observeSampleSize)
                 .def_prop_ro(
                     "observePick",
                     &Viewport::observePick)

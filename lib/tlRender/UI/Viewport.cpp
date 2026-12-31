@@ -91,6 +91,17 @@ namespace tl
             }
         }
 
+        namespace
+        {
+            //! The most pixels of the picture, across and down, that a
+            //! color sample is the average of.
+            const int sampleSizeMax = 99;
+
+            //! The most pixels of the viewport, across and down, that are
+            //! read back for one color sample.
+            const int sampleReadMax = 512;
+        }
+
         struct Viewport::Private
         {
             std::shared_ptr<ftk::Observable<CompareOptions> > compareOptions;
@@ -149,6 +160,7 @@ namespace tl
             Resample resample = Resample::None;
             bool resampleOnFrames = false;
             std::shared_ptr<ftk::Observable<ftk::V2I> > samplePos;
+            std::shared_ptr<ftk::Observable<int> > sampleSize;
             std::shared_ptr<ftk::Observable<std::optional<ftk::V2I> > > pick;
             std::shared_ptr<ftk::Observable<std::optional<ftk::Color4F> > > colorSample;
 
@@ -231,6 +243,7 @@ namespace tl
             p.fps = ftk::Observable<double>::create(0.0);
             p.droppedFrames = ftk::Observable<size_t>::create(0);
             p.samplePos = ftk::Observable<ftk::V2I>::create();
+            p.sampleSize = ftk::Observable<int>::create(1);
             p.pick = ftk::Observable<std::optional<ftk::V2I> >::create();
             p.colorSample = ftk::Observable<std::optional<ftk::Color4F> >::create();
             p.scopePicture = ftk::Observable<std::shared_ptr<ftk::Image> >::create();
@@ -833,9 +846,79 @@ namespace tl
             return out;
         }
 
+        ftk::Color4F Viewport::getColorSampleAverage(const ftk::Box2I& value)
+        {
+            FTK_P();
+            ftk::Color4F out;
+#if defined(TLRENDER_GPU)
+            if (p.gpuBuffer)
+            {
+                return p.gpuBuffer->getPixelAverage(value);
+            }
+#endif // TLRENDER_GPU
+            if (p.buffer)
+            {
+                out = p.buffer->getPixelAverage(value);
+            }
+            return out;
+        }
+
         std::shared_ptr<ftk::IObservable<ftk::V2I> > Viewport::observeSamplePos() const
         {
             return _p->samplePos;
+        }
+
+        int Viewport::getSampleSize() const
+        {
+            return _p->sampleSize->get();
+        }
+
+        std::shared_ptr<ftk::IObservable<int> > Viewport::observeSampleSize() const
+        {
+            return _p->sampleSize;
+        }
+
+        void Viewport::setSampleSize(int value)
+        {
+            FTK_P();
+            if (p.sampleSize->setIfChanged(std::clamp(value, 1, sampleSizeMax)))
+            {
+                if (p.picked)
+                {
+                    _sampleUpdate();
+                }
+                setDrawUpdate();
+            }
+        }
+
+        std::optional<ftk::Box2I> Viewport::getSampleBox() const
+        {
+            FTK_P();
+            std::optional<ftk::Box2I> out;
+            const ftk::V2I& pos = p.samplePos->get();
+            const ftk::V2I renderPos = toRenderPos(pos);
+            if (_toSourcePixel(renderPos).has_value())
+            {
+                // The pixels around the one under the position, kept to
+                // the picture, and where they are drawn. Zoomed out they
+                // can be drawn in less than a pixel, which is still one to
+                // read.
+                const int size = p.sampleSize->get();
+                const int half = (size - 1) / 2;
+                const ftk::Size2I renderSize = _getRenderSize();
+                const ftk::V2I min(
+                    std::max(0, renderPos.x - half),
+                    std::max(0, renderPos.y - half));
+                const ftk::V2I max(
+                    std::min(renderSize.w, renderPos.x - half + size),
+                    std::min(renderSize.h, renderPos.y - half + size));
+                const ftk::V2I a = fromRenderPos(min);
+                const ftk::V2I b = fromRenderPos(max);
+                out = ftk::Box2I(
+                    a,
+                    ftk::V2I(std::max(a.x, b.x - 1), std::max(a.y, b.y - 1)));
+            }
+            return out;
         }
 
         std::shared_ptr<ftk::IObservable<std::optional<ftk::V2I> > > Viewport::observePick() const
@@ -856,7 +939,14 @@ namespace tl
             // Then sample exactly as a pick mouse action would. The incoming
             // position is a source pixel, so it goes through the canvas
             // first.
-            const ftk::V2I pos = fromRenderPos(_fromSourcePixel(imagePos));
+            // The middle of where the pixel is drawn rather than its
+            // corner: zoomed in with a filter the corner is part way to the
+            // pixels beside it, and the corner of one pixel can come back
+            // as the pixel before it.
+            const ftk::V2I renderPos = _fromSourcePixel(imagePos);
+            const ftk::V2I a = fromRenderPos(renderPos);
+            const ftk::V2I b = fromRenderPos(ftk::V2I(renderPos.x + 1, renderPos.y + 1));
+            const ftk::V2I pos(a.x + (b.x - a.x) / 2, a.y + (b.y - a.y) / 2);
             p.samplePos->setIfChanged(pos);
             p.picked = true;
             _sampleUpdate();
@@ -1052,9 +1142,32 @@ namespace tl
             // The color is read back from what was rendered, so away from
             // the media it is the background rather than a value from
             // anything being reviewed.
-            p.colorSample->setIfChanged(pixel.has_value() ?
-                std::optional<ftk::Color4F>(getColorSample(pos)) :
-                std::nullopt);
+            std::optional<ftk::Color4F> color;
+            if (pixel.has_value())
+            {
+                // One pixel of the picture is read as the one position, as
+                // it always was. More are the average of where they are
+                // drawn, up to a size that is still quick to read back:
+                // past it, the middle of them.
+                const auto box = p.sampleSize->get() > 1 ?
+                    getSampleBox() :
+                    std::optional<ftk::Box2I>();
+                if (box.has_value())
+                {
+                    const ftk::V2I center = ftk::center(*box);
+                    const ftk::Box2I limit(
+                        center.x - sampleReadMax / 2,
+                        center.y - sampleReadMax / 2,
+                        sampleReadMax,
+                        sampleReadMax);
+                    color = getColorSampleAverage(ftk::intersect(*box, limit));
+                }
+                else
+                {
+                    color = getColorSample(pos);
+                }
+            }
+            p.colorSample->setIfChanged(color);
         }
 
         bool Viewport::isInputEnabled() const
