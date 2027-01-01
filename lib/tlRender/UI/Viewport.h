@@ -377,6 +377,16 @@ namespace tl
             //! and theirs follows with the next drawing.
             TL_UI_API std::shared_ptr<ftk::IObservable<std::optional<ftk::Color4F> > > observeColorSample() const;
 
+            //! Observe the color sample of the scene: the same pixels
+            //! before the color management and the display adjustments,
+            //! which is what the picture holds. OpenColorIO, the LUT, the
+            //! look, and the display's channels, negative, color, levels,
+            //! exposure and soft clip are left out; what reads the picture
+            //! and what places it are not. It is not clamped to zero and
+            //! one. It follows the color sample by one drawing, and is
+            //! unset until then and away from an image.
+            TL_UI_API std::shared_ptr<ftk::IObservable<std::optional<ftk::Color4F> > > observeColorSampleScene() const;
+
             //! Sample the image at the given image pixel, as the pick mouse
             //! action would.
             TL_UI_API void pick(const ftk::V2I& imagePos);
@@ -501,7 +511,7 @@ namespace tl
             ftk::V2I _fromSourcePixel(const ftk::V2I&) const;
             void _fpsUpdate();
             void _videoFrameUpdate(const std::vector<VideoFrame>&);
-            void _sampleUpdate();
+            void _sampleUpdate(bool drawn = false);
             void _sampleFollowView();
             void _scopeRead();
 

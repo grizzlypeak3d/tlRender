@@ -248,6 +248,9 @@ namespace tl
                 .def_prop_ro(
                     "observeColorSample",
                     &Viewport::observeColorSample)
+                .def_prop_ro(
+                    "observeColorSampleScene",
+                    &Viewport::observeColorSampleScene)
                 .def_prop_rw(
                     "scopeSize",
                     &Viewport::getScopeSize,

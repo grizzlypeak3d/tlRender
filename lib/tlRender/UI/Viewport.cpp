@@ -52,6 +52,27 @@ namespace tl
                 return out;
             }
 
+            // The display options without what changes the color, for the
+            // sample of the scene. What places the picture stays, so that
+            // the pixels are the same ones.
+            std::vector<DisplayOptions> getSceneDisplayOptions(
+                const std::vector<DisplayOptions>& value)
+            {
+                std::vector<DisplayOptions> out = value;
+                for (auto& i : out)
+                {
+                    const DisplayOptions defaults;
+                    i.channels = defaults.channels;
+                    i.negative = defaults.negative;
+                    i.color = defaults.color;
+                    i.levels = defaults.levels;
+                    i.exposure = defaults.exposure;
+                    i.softClip = defaults.softClip;
+                    i.ocioInput = defaults.ocioInput;
+                }
+                return out;
+            }
+
             // The sRGB curve, carried on past one and mirrored below zero,
             // as the shaders have it.
             float toLinear(float value)
@@ -163,6 +184,7 @@ namespace tl
             std::shared_ptr<ftk::Observable<int> > sampleSize;
             std::shared_ptr<ftk::Observable<std::optional<ftk::V2I> > > pick;
             std::shared_ptr<ftk::Observable<std::optional<ftk::Color4F> > > colorSample;
+            std::shared_ptr<ftk::Observable<std::optional<ftk::Color4F> > > colorSampleScene;
 
             ftk::Size2I scopeSize;
             bool scopeRead = false;
@@ -178,6 +200,11 @@ namespace tl
             std::shared_ptr<ftk::gl::OffscreenBuffer> sampleBuffer;
             std::optional<ftk::Box2I> sampleBlock;
             std::optional<ftk::Box2I> sampleBlockAsked;
+            //! The same pixels without the color management, drawn only
+            //! when a sample is waited for: turning a LUT off and on again
+            //! has the display's shaders made again.
+            std::shared_ptr<ftk::gl::OffscreenBuffer> sceneBuffer;
+            std::optional<ftk::Box2I> sceneBlock;
             std::shared_ptr<ftk::gl::OffscreenBuffer> buffer;
             std::shared_ptr<ftk::gl::OffscreenBuffer> bgBuffer;
             std::shared_ptr<ftk::gl::OffscreenBuffer> fgBuffer;
@@ -189,6 +216,7 @@ namespace tl
             std::shared_ptr<ftk::gpu::OffscreenBuffer> gpuFgBuffer;
             std::shared_ptr<ftk::gpu::OffscreenBuffer> gpuScopeBuffer;
             std::shared_ptr<ftk::gpu::OffscreenBuffer> gpuSampleBuffer;
+            std::shared_ptr<ftk::gpu::OffscreenBuffer> gpuSceneBuffer;
 #endif // TLRENDER_GPU
             HDR_EOTF hdrTransfer = HDR_EOTF::SDR;
             float hdrWhite = 203.F;
@@ -255,6 +283,7 @@ namespace tl
             p.sampleSize = ftk::Observable<int>::create(1);
             p.pick = ftk::Observable<std::optional<ftk::V2I> >::create();
             p.colorSample = ftk::Observable<std::optional<ftk::Color4F> >::create();
+            p.colorSampleScene = ftk::Observable<std::optional<ftk::Color4F> >::create();
             p.scopePicture = ftk::Observable<std::shared_ptr<ftk::Image> >::create();
         }
 
@@ -552,9 +581,11 @@ namespace tl
                 p.picked = false;
                 p.pick->setIfChanged(std::nullopt);
                 p.colorSample->setIfChanged(std::nullopt);
+                p.colorSampleScene->setIfChanged(std::nullopt);
                 p.sampleRenderPos.reset();
                 p.sampleBlock.reset();
                 p.sampleBlockAsked.reset();
+                p.sceneBlock.reset();
             }
             p.playbackObserver.reset();
             p.videoFrameObserver.reset();
@@ -933,6 +964,11 @@ namespace tl
             return _p->colorSample;
         }
 
+        std::shared_ptr<ftk::IObservable<std::optional<ftk::Color4F> > > Viewport::observeColorSampleScene() const
+        {
+            return _p->colorSampleScene;
+        }
+
         void Viewport::pick(const ftk::V2I& imagePos)
         {
             FTK_P();
@@ -1141,7 +1177,7 @@ namespace tl
             return out;
         }
 
-        void Viewport::_sampleUpdate()
+        void Viewport::_sampleUpdate(bool drawn_)
         {
             FTK_P();
             const ftk::V2I& pos = p.samplePos->get();
@@ -1156,7 +1192,12 @@ namespace tl
             // the media it is the background rather than a value from
             // anything being reviewed.
             std::optional<ftk::Color4F> color;
-            if (pixel.has_value())
+            std::optional<ftk::Color4F> scene = p.colorSampleScene->get();
+            if (!pixel.has_value())
+            {
+                scene.reset();
+            }
+            else
             {
                 const auto block = getSampleBlock();
                 bool drawn = false;
@@ -1169,12 +1210,29 @@ namespace tl
                     {
                         color = p.gpuSampleBuffer->getPixelAverage(all);
                         drawn = true;
+                        if (p.gpuSceneBuffer && p.sceneBlock == block)
+                        {
+                            scene = p.gpuSceneBuffer->getPixelAverage(all);
+                        }
                     }
 #endif // TLRENDER_GPU
                     if (!drawn && p.sampleBuffer)
                     {
                         color = p.sampleBuffer->getPixelAverage(all);
                         drawn = true;
+                        if (p.sceneBuffer && p.sceneBlock == block)
+                        {
+                            scene = p.sceneBuffer->getPixelAverage(all);
+                        }
+                    }
+                    // The scene's pixels are drawn only when a sample is
+                    // waited for, so these are asked for again: they may be
+                    // of an earlier frame, or not drawn yet.
+                    if (drawn && !drawn_ && Private::Resample::None == p.resample)
+                    {
+                        p.resample = Private::Resample::Wait;
+                        p.doRender = true;
+                        setDrawUpdate();
                     }
                 }
                 if (!drawn)
@@ -1194,6 +1252,7 @@ namespace tl
                 }
             }
             p.colorSample->setIfChanged(color);
+            p.colorSampleScene->setIfChanged(scene);
         }
 
         void Viewport::_sampleFollowView()
@@ -1362,7 +1421,7 @@ namespace tl
                 p.resample = Private::Resample::None;
                 // Through the same path as a pick: a comparison can bring a
                 // different image under the position, or none at all.
-                _sampleUpdate();
+                _sampleUpdate(true);
             }
             if (p.scopeRead)
             {
@@ -1744,10 +1803,8 @@ namespace tl
                                 bufferType,
                                 offscreenBufferOptions);
                         }
-                        ftk::gl::OffscreenBufferBinding binding(p.sampleBuffer);
                         render->setRenderSize(sampleSize);
                         render->setViewport(ftk::Box2I(0, 0, sampleSize.w, sampleSize.h));
-                        render->clearViewport(ftk::Color4F(0.F, 0.F, 0.F, 0.F));
                         render->setTransform(
                             ftk::ortho(
                                 0.F,
@@ -1760,20 +1817,66 @@ namespace tl
                                 static_cast<float>(-block->min.x),
                                 static_cast<float>(-block->min.y),
                                 0.F)));
-                        render->drawVideo(
-                            p.videoFrame,
-                            boxes,
-                            p.imageOptions->get(),
-                            p.displayOptions->get(),
-                            compareOptions,
-                            p.colorBuffer->get());
+                        {
+                            ftk::gl::OffscreenBufferBinding binding(p.sampleBuffer);
+                            render->clearViewport(ftk::Color4F(0.F, 0.F, 0.F, 0.F));
+                            render->drawVideo(
+                                p.videoFrame,
+                                boxes,
+                                p.imageOptions->get(),
+                                p.displayOptions->get(),
+                                compareOptions,
+                                p.colorBuffer->get());
+                        }
                         p.sampleBlock = block;
+
+                        // The same pixels as the scene has them, without
+                        // the color management and the display
+                        // adjustments, and in floating point so that they
+                        // are not clamped. Only when a sample is waited
+                        // for: see Private::sceneBuffer.
+                        if (Private::Resample::Wait == p.resample)
+                        {
+                            const ftk::gl::TextureType sceneType = ftk::gl::getRenderableType(
+                                ftk::gl::getTextureType(ftk::ImageType::RGBA_F32));
+                            if (ftk::gl::doCreate(
+                                p.sceneBuffer,
+                                sampleSize,
+                                sceneType,
+                                offscreenBufferOptions))
+                            {
+                                p.sceneBuffer = ftk::gl::OffscreenBuffer::create(
+                                    sampleSize,
+                                    sceneType,
+                                    offscreenBufferOptions);
+                            }
+                            render->setOCIOOptions(OCIOOptions());
+                            render->setLUTOptions(LUTOptions());
+                            render->setLook({});
+                            {
+                                ftk::gl::OffscreenBufferBinding binding(p.sceneBuffer);
+                                render->clearViewport(ftk::Color4F(0.F, 0.F, 0.F, 0.F));
+                                render->drawVideo(
+                                    p.videoFrame,
+                                    boxes,
+                                    p.imageOptions->get(),
+                                    getSceneDisplayOptions(p.displayOptions->get()),
+                                    compareOptions,
+                                    ftk::ImageType::RGBA_F32);
+                            }
+                            render->setOCIOOptions(p.ocioOptions->get());
+                            render->setLUTOptions(p.lutOptions->get());
+                            render->setLook(p.look->get());
+                            p.sceneBlock = block;
+                        }
                     }
                     else
                     {
                         p.sampleBuffer.reset();
                         p.sampleBlock.reset();
                         p.sampleBlockAsked.reset();
+                        p.sceneBuffer.reset();
+                        p.sceneBlock.reset();
                     }
                 }
                 catch (const std::exception& e)
@@ -2094,9 +2197,7 @@ namespace tl
                                 sampleSize,
                                 bufferType);
                         }
-                        TargetScope scope(gpuRender, p.gpuSampleBuffer);
-                        render->setRenderSize(sampleSize);
-                        render->setTransform(
+                        const ftk::M44F sampleTransform =
                             ftk::ortho(
                                 0.F,
                                 static_cast<float>(sampleSize.w),
@@ -2107,21 +2208,63 @@ namespace tl
                             ftk::translate(ftk::V3F(
                                 static_cast<float>(-block->min.x),
                                 static_cast<float>(-block->min.y),
-                                0.F)));
-                        render->drawVideo(
-                            p.videoFrame,
-                            boxes,
-                            p.imageOptions->get(),
-                            p.displayOptions->get(),
-                            compareOptions,
-                            p.colorBuffer->get());
+                                0.F));
+                        {
+                            TargetScope scope(gpuRender, p.gpuSampleBuffer);
+                            render->setRenderSize(sampleSize);
+                            render->setTransform(sampleTransform);
+                            render->drawVideo(
+                                p.videoFrame,
+                                boxes,
+                                p.imageOptions->get(),
+                                p.displayOptions->get(),
+                                compareOptions,
+                                p.colorBuffer->get());
+                        }
                         p.sampleBlock = block;
+
+                        // The same pixels as the scene has them, as with
+                        // OpenGL.
+                        if (Private::Resample::Wait == p.resample)
+                        {
+                            const ftk::gpu::BufferType sceneType = ftk::gpu::BufferType::RGBA_F32;
+                            if (!p.gpuSceneBuffer ||
+                                p.gpuSceneBuffer->getSize() != sampleSize ||
+                                p.gpuSceneBuffer->getType() != sceneType)
+                            {
+                                p.gpuSceneBuffer = ftk::gpu::OffscreenBuffer::create(
+                                    system,
+                                    sampleSize,
+                                    sceneType);
+                            }
+                            render->setOCIOOptions(OCIOOptions());
+                            render->setLUTOptions(LUTOptions());
+                            render->setLook({});
+                            {
+                                TargetScope scope(gpuRender, p.gpuSceneBuffer);
+                                render->setRenderSize(sampleSize);
+                                render->setTransform(sampleTransform);
+                                render->drawVideo(
+                                    p.videoFrame,
+                                    boxes,
+                                    p.imageOptions->get(),
+                                    getSceneDisplayOptions(p.displayOptions->get()),
+                                    compareOptions,
+                                    ftk::ImageType::RGBA_F32);
+                            }
+                            render->setOCIOOptions(p.ocioOptions->get());
+                            render->setLUTOptions(p.lutOptions->get());
+                            render->setLook(p.look->get());
+                            p.sceneBlock = block;
+                        }
                     }
                     else
                     {
                         p.gpuSampleBuffer.reset();
+                        p.gpuSceneBuffer.reset();
                         p.sampleBlock.reset();
                         p.sampleBlockAsked.reset();
+                        p.sceneBlock.reset();
                     }
                 }
                 catch (const std::exception& e)
