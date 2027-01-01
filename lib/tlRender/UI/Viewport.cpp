@@ -1208,9 +1208,11 @@ namespace tl
                 const ftk::V2I& r = *p.sampleRenderPos;
                 const ftk::V2I a = fromRenderPos(r);
                 const ftk::V2I b = fromRenderPos(ftk::V2I(r.x + 1, r.y + 1));
+                // No drawing is asked for here: what moves the view asks
+                // for its own, and the view is also framed while it is
+                // being drawn, where a drawing cannot be asked for.
                 p.samplePos->setIfChanged(
                     ftk::V2I(a.x + (b.x - a.x) / 2, a.y + (b.y - a.y) / 2));
-                setDrawUpdate();
             }
         }
 
