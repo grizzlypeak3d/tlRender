@@ -851,6 +851,22 @@ namespace tl
             return out;
         }
 
+        std::vector<ftk::Color4F> Viewport::_getColorSamples(const std::vector<ftk::V2I>& value)
+        {
+            FTK_P();
+#if defined(TLRENDER_GPU)
+            if (p.gpuBuffer)
+            {
+                return p.gpuBuffer->getPixels(value);
+            }
+#endif // TLRENDER_GPU
+            if (p.buffer)
+            {
+                return p.buffer->getPixels(value);
+            }
+            return std::vector<ftk::Color4F>(value.size());
+        }
+
         ftk::Color4F Viewport::getColorSampleAverage(const ftk::Box2I& value)
         {
             FTK_P();
@@ -1158,15 +1174,105 @@ namespace tl
             std::optional<ftk::Color4F> color;
             if (pixel.has_value())
             {
-                // One pixel of the picture is read as the one position, as
-                // it always was. More are the average of where they are
-                // drawn, up to a size that is still quick to read back:
-                // past it, the middle of them.
-                const auto box = p.sampleSize->get() > 1 ?
-                    getSampleBox() :
-                    std::optional<ftk::Box2I>();
-                if (box.has_value())
+                const double zoom = p.zoom->get();
+                const int size = p.sampleSize->get();
+                if (p.sampleRenderPos.has_value() && zoom >= 1.0)
                 {
+                    // One reading for each pixel of the picture, at the
+                    // middle of where it is drawn, so that each counts the
+                    // same whatever the zoom: averaging everything drawn
+                    // gave the pixels that came out a little wider more
+                    // weight, and the color moved as the view zoomed. Kept
+                    // to what is in the view, and to a size that is still
+                    // quick to read back: past it, the middle of them.
+                    const ftk::V2I& viewPos = p.viewPos->get();
+                    const ftk::Size2I viewSize = getGeometry().size();
+                    const ftk::Size2I renderSize = _getRenderSize();
+                    const int half = (size - 1) / 2;
+                    const ftk::V2I& r = *p.sampleRenderPos;
+                    const ftk::V2I center(
+                        static_cast<int>(std::floor(viewPos.x + (r.x + .5) * zoom)),
+                        static_cast<int>(std::floor(viewPos.y + (r.y + .5) * zoom)));
+                    // The middle of a pixel is seldom the middle of a
+                    // pixel of the view, so each reading is of the four
+                    // around it, weighed by how near they are: with a
+                    // filter that blends the picture's pixels as it is
+                    // magnified, the nearest one alone is part way to the
+                    // pixel beside it, and the color moved with the zoom.
+                    std::vector<ftk::V2I> positions;
+                    std::vector<float> weights;
+                    for (int y = r.y - half; y < r.y - half + size; ++y)
+                    {
+                        for (int x = r.x - half; x < r.x - half + size; ++x)
+                        {
+                            if (x < 0 || y < 0 || x >= renderSize.w || y >= renderSize.h)
+                            {
+                                continue;
+                            }
+                            const double cx = viewPos.x + (x + .5) * zoom;
+                            const double cy = viewPos.y + (y + .5) * zoom;
+                            const ftk::V2I at(
+                                static_cast<int>(std::floor(cx)),
+                                static_cast<int>(std::floor(cy)));
+                            if (at.x < 0 || at.y < 0 ||
+                                at.x >= viewSize.w || at.y >= viewSize.h ||
+                                std::abs(at.x - center.x) > sampleReadMax / 2 ||
+                                std::abs(at.y - center.y) > sampleReadMax / 2)
+                            {
+                                continue;
+                            }
+                            const double ux = cx - .5;
+                            const double uy = cy - .5;
+                            const int x0 = static_cast<int>(std::floor(ux));
+                            const int y0 = static_cast<int>(std::floor(uy));
+                            const float fx = static_cast<float>(ux - x0);
+                            const float fy = static_cast<float>(uy - y0);
+                            for (int k = 0; k < 4; ++k)
+                            {
+                                const int dx = k % 2;
+                                const int dy = k / 2;
+                                positions.push_back(ftk::V2I(
+                                    std::clamp(x0 + dx, 0, viewSize.w - 1),
+                                    std::clamp(y0 + dy, 0, viewSize.h - 1)));
+                                weights.push_back(
+                                    (dx ? fx : 1.F - fx) *
+                                    (dy ? fy : 1.F - fy));
+                            }
+                        }
+                    }
+                    if (!positions.empty())
+                    {
+                        double sum[4] = { 0.0, 0.0, 0.0, 0.0 };
+                        double count = 0.0;
+                        const auto samples = _getColorSamples(positions);
+                        for (size_t k = 0; k < samples.size() && k < weights.size(); ++k)
+                        {
+                            sum[0] += samples[k].r * weights[k];
+                            sum[1] += samples[k].g * weights[k];
+                            sum[2] += samples[k].b * weights[k];
+                            sum[3] += samples[k].a * weights[k];
+                            count += weights[k];
+                        }
+                        count = std::max(count, .000001);
+                        color = ftk::Color4F(
+                            static_cast<float>(sum[0] / count),
+                            static_cast<float>(sum[1] / count),
+                            static_cast<float>(sum[2] / count),
+                            static_cast<float>(sum[3] / count));
+                    }
+                    else
+                    {
+                        // Out of the view: as it was.
+                        color = p.colorSample->get();
+                    }
+                }
+                else if (const auto box = size > 1 ?
+                    getSampleBox() :
+                    std::optional<ftk::Box2I>())
+                {
+                    // Zoomed out there are fewer pixels drawn than the
+                    // picture has, and what is read is the average of
+                    // those.
                     const ftk::V2I center = ftk::center(*box);
                     const ftk::Box2I limit(
                         center.x - sampleReadMax / 2,

@@ -487,6 +487,7 @@ namespace tl
             ftk::V2I _fromSourcePixel(const ftk::V2I&) const;
             void _fpsUpdate();
             void _videoFrameUpdate(const std::vector<VideoFrame>&);
+            std::vector<ftk::Color4F> _getColorSamples(const std::vector<ftk::V2I>&);
             void _sampleUpdate();
             void _sampleFollowView();
             void _scopeRead();
