@@ -642,11 +642,10 @@ namespace tl
 
         void EXRTest::_uint()
         {
-            // Integer channels are read as float, each sample the number
-            // it is, whether they make up the picture or a layer of their
-            // own: one to four channels of each. As 32-bit integer images
-            // they showed black, and a thumbnail of one ended the program
-            // (DJV #1016).
+            // Integer channels are read as they are, 32-bit integer
+            // images with every sample kept, whether they make up the
+            // picture or a layer of their own. A layer of them was read
+            // into an image of half the size (DJV #1016).
             const std::vector<std::pair<std::string, std::vector<std::string> > > files =
             {
                 { "R", { "R" } },
@@ -663,12 +662,12 @@ namespace tl
                 const ftk::Path path(ftk::fromFileSystem(
                     _getTempDir() / ("EXRUInt" + i.first + ".exr")));
                 const size_t channels = i.second.size();
-                // Past what sixteen bits hold, and different in each
+                // Past what a float holds exactly, and different in each
                 // channel and pixel.
                 std::vector<uint32_t> pixels(w * h * channels);
                 for (size_t j = 0; j < pixels.size(); ++j)
                 {
-                    pixels[j] = static_cast<uint32_t>(j) * 1000;
+                    pixels[j] = 4000000001U - static_cast<uint32_t>(j) * 1001U;
                 }
                 try
                 {
@@ -714,15 +713,17 @@ namespace tl
                         arg(i.first).
                         arg(imageInfo.name).
                         arg(imageInfo.type));
-                    FTK_CHECK(32 == ftk::getBitDepth(imageInfo.type));
                     FTK_CHECK(
-                        ftk::ImageType::L_F32 == imageInfo.type ||
-                        ftk::ImageType::LA_F32 == imageInfo.type ||
-                        ftk::ImageType::RGB_F32 == imageInfo.type ||
-                        ftk::ImageType::RGBA_F32 == imageInfo.type);
+                        ftk::ImageType::L_U32 == imageInfo.type ||
+                        ftk::ImageType::LA_U32 == imageInfo.type ||
+                        ftk::ImageType::RGB_U32 == imageInfo.type ||
+                        ftk::ImageType::RGBA_U32 == imageInfo.type);
+                    FTK_CHECK(
+                        videoData.image->getByteCount() ==
+                        pixels.size() * sizeof(uint32_t));
                     // The samples are the numbers that were written.
                     const size_t imageChannels = ftk::getChannelCount(imageInfo.type);
-                    const float* data = reinterpret_cast<const float*>(
+                    const uint32_t* data = reinterpret_cast<const uint32_t*>(
                         videoData.image->getData());
                     // A layer's channels come in the reader's order, which
                     // for two is by name, so each pixel is compared as a
@@ -732,11 +733,11 @@ namespace tl
                     {
                         for (size_t j = 0; j < pixels.size(); j += channels)
                         {
-                            std::vector<float> written;
-                            std::vector<float> read;
+                            std::vector<uint32_t> written;
+                            std::vector<uint32_t> read;
                             for (size_t c = 0; c < channels; ++c)
                             {
-                                written.push_back(static_cast<float>(pixels[j + c]));
+                                written.push_back(pixels[j + c]);
                                 read.push_back(data[j + c]);
                             }
                             if ("Layer" == i.first)
