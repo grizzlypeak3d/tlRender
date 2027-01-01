@@ -275,6 +275,13 @@ namespace tl
         const std::string& call)
     {
         return
+            "    if (" + uniforms + "normalize != 0)\n"
+            "    {\n"
+            "        outColor.rgb =\n"
+            "            (outColor.rgb - " + uniforms + "normalizeLow *\n"
+            "            (2 == " + uniforms + "normalize ? outColor.a : 1.0)) *\n"
+            "            " + uniforms + "normalizeScale;\n"
+            "    }\n"
             "    if (" + uniforms + "negative != 0)\n"
             "    {\n"
             "        outColor.rgb = (2 == " + uniforms + "negative ? outColor.a : 1.0) - outColor.rgb;\n"
@@ -285,6 +292,25 @@ namespace tl
     int getLayerNegative(bool negative, ftk::AlphaBlend alphaBlend)
     {
         return negative ? (ftk::AlphaBlend::Premultiplied == alphaBlend ? 2 : 1) : 0;
+    }
+
+    LayerNormalize getLayerNormalize(
+        bool normalize,
+        const std::optional<ImageRange>& range,
+        ftk::AlphaBlend alphaBlend)
+    {
+        LayerNormalize out;
+        if (normalize && range.has_value())
+        {
+            const float width = range->max - range->min;
+            if (width > 0.F && std::isfinite(width))
+            {
+                out.mode = ftk::AlphaBlend::Premultiplied == alphaBlend ? 2 : 1;
+                out.low = range->min;
+                out.scale = 1.F / width;
+            }
+        }
+        return out;
     }
 
     std::string getDisplayShaderBody(

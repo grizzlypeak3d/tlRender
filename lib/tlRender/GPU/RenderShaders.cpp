@@ -120,6 +120,9 @@ namespace tl
                     "struct Uniforms\n"
                     "{\n"
                     "    int negative;\n"
+                    "    int normalize;\n"
+                    "    float normalizeLow;\n"
+                    "    float normalizeScale;\n"
                     "};\n"
                     "\n" +
                     layer.mslDef + "\n" +
@@ -361,6 +364,9 @@ namespace tl
                     "layout(set = 3, binding = 0) uniform Uniforms\n"
                     "{\n"
                     "    int negative;\n"
+                    "    int normalize;\n"
+                    "    float normalizeLow;\n"
+                    "    float normalizeScale;\n"
                     "} u;\n"
                     "\n" +
                     layer.glslDef + "\n" +

@@ -75,6 +75,9 @@ namespace tl
                 "\n"
                 "uniform sampler2D textureSampler;\n"
                 "uniform int       negative;\n"
+                "uniform int       normalize;\n"
+                "uniform float     normalizeLow;\n"
+                "uniform float     normalizeScale;\n"
                 "\n" +
                 layerDef + "\n" +
                 "void main()\n"

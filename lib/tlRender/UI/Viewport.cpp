@@ -63,6 +63,7 @@ namespace tl
                 {
                     const DisplayOptions defaults;
                     i.channels = defaults.channels;
+                    i.normalize = defaults.normalize;
                     i.negative = defaults.negative;
                     i.color = defaults.color;
                     i.levels = defaults.levels;

@@ -7,6 +7,8 @@
 #include <tlRender/Timeline/Export.h>
 #include <tlRender/Timeline/RenderPrivate.h>
 
+#include <tlRender/Core/ImageRange.h>
+
 #include <string>
 #include <vector>
 
@@ -84,10 +86,11 @@ namespace tl
     TL_TIMELINE_API DisplayColorValues getDisplayColorValues(const DisplayOptions&);
 
     //! Get the body of the shader a layer is drawn through as it comes in:
-    //! the negative, and the call given, the layer's files and input
-    //! conversion as a statement or empty. The layer's pixel is in
-    //! outColor, and is left there. The uniform is int negative, from
-    //! getLayerNegative().
+    //! the normalizing of its range, the negative, and the call given, the
+    //! layer's files and input conversion as a statement or empty. The
+    //! layer's pixel is in outColor, and is left there. The uniforms are
+    //! int negative, from getLayerNegative(), and int normalize, float
+    //! normalizeLow and float normalizeScale, from getLayerNormalize().
     TL_TIMELINE_API std::string getLayerShaderBody(
         const std::string& uniforms,
         const std::string& call);
@@ -96,6 +99,27 @@ namespace tl
     //! from white, and two for what is taken from the alpha, which is white
     //! where the color is multiplied by it. What is transparent stays so.
     TL_TIMELINE_API int getLayerNegative(bool, ftk::AlphaBlend);
+
+    //! A layer's normalize uniforms.
+    struct TL_TIMELINE_API_TYPE LayerNormalize
+    {
+        //! Zero for none, one for a color that is taken from as it is, and
+        //! two for one that is multiplied by the alpha, where what is
+        //! taken from it is too: what is transparent stays so.
+        int   mode  = 0;
+        //! What is taken from the color: the least of the image's values.
+        float low   = 0.F;
+        //! What the color is then multiplied by: one over the width of
+        //! the image's range.
+        float scale = 1.F;
+    };
+
+    //! Get a layer's normalize uniforms from the range of its image. None
+    //! without a range, or with one that has no width.
+    TL_TIMELINE_API LayerNormalize getLayerNormalize(
+        bool,
+        const std::optional<ImageRange>&,
+        ftk::AlphaBlend);
 
     //! What the display shader's body reads, in its language.
     struct TL_TIMELINE_API_TYPE DisplayShaderInputs

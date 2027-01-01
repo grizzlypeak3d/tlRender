@@ -385,14 +385,15 @@ namespace tl
             // color management or without: the negative, and the files of
             // the LUT and the look.
             const bool negative = displayOptions.negative;
-            const bool layerPass = sceneLinear || negative || !p.layerFiles.empty();
+            const bool normalize = displayOptions.normalize;
+            const bool layerPass = sceneLinear || negative || normalize || !p.layerFiles.empty();
 
             // Draw a layer image, through its files and its input's conversion
             // to linear where there is either: the image is drawn into a
             // buffer of its own, and that is drawn through the layer shader
             // into what was being drawn into, blended as the image would
             // have been.
-            const auto drawLayerImage = [this, &offscreenBufferSize, &transform, colorBuffer, layerPass, negative](
+            const auto drawLayerImage = [this, &offscreenBufferSize, &transform, colorBuffer, layerPass, negative, normalize](
                 const std::shared_ptr<ftk::Image>& image,
                 const ftk::Box2I& box,
                 const ftk::Color4F& color,
@@ -441,6 +442,13 @@ namespace tl
                 }
                 LayerUniforms uniforms;
                 uniforms.negative = getLayerNegative(negative, imageOptions.alphaBlend);
+                const LayerNormalize layerNormalize = getLayerNormalize(
+                    normalize,
+                    normalize ? p.ranges.get(image) : std::nullopt,
+                    imageOptions.alphaBlend);
+                uniforms.normalize = layerNormalize.mode;
+                uniforms.normalizeLow = layerNormalize.low;
+                uniforms.normalizeScale = layerNormalize.scale;
                 p.baseRender->drawShader(
                     shader,
                     copyBlend,

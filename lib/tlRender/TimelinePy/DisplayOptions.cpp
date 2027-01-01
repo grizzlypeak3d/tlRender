@@ -112,6 +112,7 @@ namespace tl
             nb::class_<DisplayOptions>(m, "DisplayOptions")
                 .def(nb::init())
                 .def_rw("channels", &DisplayOptions::channels)
+                .def_rw("normalize", &DisplayOptions::normalize)
                 .def_rw("negative", &DisplayOptions::negative)
                 .def_rw("mirror", &DisplayOptions::mirror)
                 .def_rw("color", &DisplayOptions::color)

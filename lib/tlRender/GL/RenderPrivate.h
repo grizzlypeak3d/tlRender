@@ -7,6 +7,8 @@
 
 #include <tlRender/Timeline/RenderPrivate.h>
 
+#include <tlRender/Core/ImageRange.h>
+
 #include <ftk/GL/Mesh.h>
 #include <ftk/GL/OffscreenBuffer.h>
 #include <ftk/GL/Render.h>
@@ -93,6 +95,8 @@ namespace tl
 
             OCIOOptions ocioOptions;
             LUTOptions lutOptions;
+            // The ranges of the images last drawn, for normalizing them.
+            ImageRangeCache ranges;
             std::vector<LookItem> look;
             // The files applied to a layer, from the two above.
             std::vector<LookItem> layerFiles;
