@@ -106,6 +106,18 @@ namespace tl
 
         namespace
         {
+            // What a channel is read as. Integer channels are read as
+            // float: they hold numbers, object IDs more often than
+            // colors, with no range that stands for white, so the number
+            // itself is what is shown. OpenEXR converts as it reads. Above
+            // sixteen million a float no longer holds every integer.
+            Imf::PixelType getReadType(Imf::PixelType value)
+            {
+                return Imf::PixelType::UINT == value ?
+                    Imf::PixelType::FLOAT :
+                    value;
+            }
+
             [[maybe_unused]] std::string getLabel(Imf::PixelType value)
             {
                 const std::array<std::string, 3> data =
@@ -252,7 +264,7 @@ namespace tl
                                 {
                                 case Imf::PixelType::HALF:  info.type = ftk::ImageType::RGBA_F16; break;
                                 case Imf::PixelType::FLOAT: info.type = ftk::ImageType::RGBA_F32; break;
-                                case Imf::PixelType::UINT:  info.type = ftk::ImageType::RGBA_U32; break;
+                                case Imf::PixelType::UINT:  info.type = ftk::ImageType::RGBA_F32; break;
                                 default: break;
                                 }
                                 if (info.type != ftk::ImageType::None)
@@ -264,7 +276,7 @@ namespace tl
                                     layer.channels.push_back(*g);
                                     layer.channels.push_back(*b);
                                     layer.channels.push_back(*a);
-                                    layer.pixelType = imfPixelType;
+                                    layer.pixelType = getReadType(imfPixelType);
                                     _layers.push_back(layer);
                                     imfDefaultChannelNames.erase(r);
                                     imfDefaultChannelNames.erase(g);
@@ -292,7 +304,7 @@ namespace tl
                                 {
                                 case Imf::PixelType::HALF:  info.type = ftk::ImageType::RGB_F16; break;
                                 case Imf::PixelType::FLOAT: info.type = ftk::ImageType::RGB_F32; break;
-                                case Imf::PixelType::UINT:  info.type = ftk::ImageType::RGB_U32; break;
+                                case Imf::PixelType::UINT:  info.type = ftk::ImageType::RGB_F32; break;
                                 default: break;
                                 }
                                 const bool planar = _usePlanes(
@@ -310,7 +322,7 @@ namespace tl
                                     layer.channels.push_back(*r);
                                     layer.channels.push_back(*g);
                                     layer.channels.push_back(*b);
-                                    layer.pixelType = imfPixelType;
+                                    layer.pixelType = getReadType(imfPixelType);
                                     layer.planar = planar;
                                     _layers.push_back(layer);
                                     imfDefaultChannelNames.erase(r);
@@ -329,7 +341,7 @@ namespace tl
                             {
                             case Imf::PixelType::HALF:  info.type = ftk::ImageType::L_F16; break;
                             case Imf::PixelType::FLOAT: info.type = ftk::ImageType::L_F32; break;
-                            case Imf::PixelType::UINT:  info.type = ftk::ImageType::L_U32; break;
+                            case Imf::PixelType::UINT:  info.type = ftk::ImageType::L_F32; break;
                             default: break;
                             }
                             if (info.type != ftk::ImageType::None &&
@@ -345,7 +357,7 @@ namespace tl
                                 Layer layer;
                                 layer.part = part;
                                 layer.channels.push_back(imfChannelName);
-                                layer.pixelType = imfPixelType;
+                                layer.pixelType = getReadType(imfPixelType);
                                 _layers.push_back(layer);
                             }
                         }
@@ -393,10 +405,10 @@ namespace tl
                             }
                             else if (imfUIntNames.size() > 0 && imfUIntNames.size() <= 4)
                             {
-                                info.type = getIntImageType(imfUIntNames.size(), 16);
+                                info.type = getFloatImageType(imfUIntNames.size(), 32);
                                 reorderChannels(imfUIntNames);
                                 layer.channels.insert(layer.channels.end(), imfUIntNames.begin(), imfUIntNames.end());
-                                layer.pixelType = Imf::PixelType::UINT;
+                                layer.pixelType = getReadType(Imf::PixelType::UINT);
                             }
                             layer.planar = _usePlanes(
                                 info, displayWindow == infoDataWindow);

@@ -3,6 +3,8 @@
 
 #include <tlRender/Core/ImageScale.h>
 
+#include <algorithm>
+
 #if defined(TLRENDER_FFMPEG)
 extern "C"
 {
@@ -152,9 +154,12 @@ namespace tl
             {
                 const float* p = reinterpret_cast<const float*>(in->getData());
                 half* q = reinterpret_cast<half*>(out->getData());
+                // Kept to what a half holds: past it a half is infinite,
+                // and infinity does not come through the scaling as white.
+                const float max = 65504.F;
                 for (size_t i = 0; i < count; ++i)
                 {
-                    q[i] = p[i];
+                    q[i] = std::clamp(p[i], -max, max);
                 }
             }
             else
