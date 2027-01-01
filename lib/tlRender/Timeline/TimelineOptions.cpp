@@ -27,14 +27,27 @@ namespace tl
 
     size_t getDefaultReadThreadCount()
     {
-        // Not one for every core. Reading is mostly waiting on the disk, and
-        // every read in flight shares it: reading 4K EXRs, thirty-two threads
-        // read no more frames a second than eight, and each frame took several
-        // times as long, up to seconds for the last of them, so the frame the
-        // playhead needed waited behind the others and was dropped. A format
-        // that is expensive to decode can use more, and the setting is there
-        // for it.
-        return std::clamp(std::thread::hardware_concurrency(), 1u, 8u);
+        return getDefaultReadThreadCount(std::thread::hardware_concurrency());
+    }
+
+    size_t getDefaultReadThreadCount(size_t cores)
+    {
+        // Decoding a compressed frame is work for the processor, and on a
+        // machine with many cores it goes on scaling past eight threads: a
+        // 1080p multi-channel OpenEXR sequence read 45 frames a second with
+        // eight, 74 with sixteen. Not more than sixteen: where the disk is
+        // the limit, more reads in flight only make each of them take longer.
+        // Zero cores is what hardware_concurrency() gives when it cannot say.
+#if defined(__EMSCRIPTEN__)
+        // The web build's workers are a fixed pool, shared by every timeline.
+        const size_t max = 8;
+#else
+        const size_t max = 16;
+#endif // __EMSCRIPTEN__
+        return std::max({
+            std::min(cores, size_t(8)),
+            std::min(cores / 2, max),
+            size_t(1) });
     }
 
 }
