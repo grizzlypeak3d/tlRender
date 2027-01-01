@@ -156,6 +156,9 @@ namespace tl
             float mouseWheelScale = 1.1F;
 
             bool picked = false;
+            //! The pixel that was picked, in render space, which the view
+            //! does not change: the sample stays on it when the view moves.
+            std::optional<ftk::V2I> sampleRenderPos;
             enum class Resample { None, Wait, Read };
             Resample resample = Resample::None;
             bool resampleOnFrames = false;
@@ -540,6 +543,7 @@ namespace tl
             // next sample fills them in again.
             p.pick->setIfChanged(std::nullopt);
             p.colorSample->setIfChanged(std::nullopt);
+            p.sampleRenderPos.reset();
             p.playbackObserver.reset();
             p.videoFrameObserver.reset();
             p.droppedFramesObserver.reset();
@@ -690,6 +694,7 @@ namespace tl
                 p.zoom->setIfChanged(zoomClamped);
                 p.doRender = true;
                 setDrawUpdate();
+                _sampleFollowView();
             }
         }
 
@@ -896,7 +901,9 @@ namespace tl
             FTK_P();
             std::optional<ftk::Box2I> out;
             const ftk::V2I& pos = p.samplePos->get();
-            const ftk::V2I renderPos = toRenderPos(pos);
+            const ftk::V2I renderPos = p.sampleRenderPos.has_value() ?
+                *p.sampleRenderPos :
+                toRenderPos(pos);
             if (_toSourcePixel(renderPos).has_value())
             {
                 // The pixels around the one under the position, kept to
@@ -949,6 +956,7 @@ namespace tl
             const ftk::V2I pos(a.x + (b.x - a.x) / 2, a.y + (b.y - a.y) / 2);
             p.samplePos->setIfChanged(pos);
             p.picked = true;
+            p.sampleRenderPos = renderPos;
             _sampleUpdate();
             // The pixel asked for rather than the one that comes back from
             // converting it to a position and then converting it again,
@@ -1137,7 +1145,12 @@ namespace tl
         {
             FTK_P();
             const ftk::V2I& pos = p.samplePos->get();
-            const auto pixel = _toSourcePixel(toRenderPos(pos));
+            // The pixel that was picked, where there is one, rather than
+            // the one its position comes back as, which zoomed out can be
+            // the pixel beside it.
+            const auto pixel = _toSourcePixel(p.sampleRenderPos.has_value() ?
+                *p.sampleRenderPos :
+                toRenderPos(pos));
             p.pick->setIfChanged(pixel);
             // The color is read back from what was rendered, so away from
             // the media it is the background rather than a value from
@@ -1168,6 +1181,32 @@ namespace tl
                 }
             }
             p.colorSample->setIfChanged(color);
+        }
+
+        void Viewport::_sampleFollowView()
+        {
+            FTK_P();
+            // The sample is of a pixel of the picture, so when the view
+            // moves it stays on that pixel: its position is the middle of
+            // where the pixel is now drawn, and the color is read again
+            // once the view has been drawn there. Moved out of the view
+            // there is nothing to read, and the color is left as it was.
+            if (p.picked && p.sampleRenderPos.has_value())
+            {
+                const ftk::V2I& r = *p.sampleRenderPos;
+                const ftk::V2I a = fromRenderPos(r);
+                const ftk::V2I b = fromRenderPos(ftk::V2I(r.x + 1, r.y + 1));
+                const ftk::V2I pos(a.x + (b.x - a.x) / 2, a.y + (b.y - a.y) / 2);
+                if (p.samplePos->setIfChanged(pos))
+                {
+                    const ftk::Size2I size = getGeometry().size();
+                    if (pos.x >= 0 && pos.y >= 0 && pos.x < size.w && pos.y < size.h)
+                    {
+                        p.resample = Private::Resample::Wait;
+                    }
+                    setDrawUpdate();
+                }
+            }
         }
 
         bool Viewport::isInputEnabled() const
@@ -2323,11 +2362,13 @@ namespace tl
                         p.zoom->setIfChanged(zoom);
                         p.doRender = true;
                         setDrawUpdate();
+                        _sampleFollowView();
                     }
                     break;
                 }
                 case Private::MouseMode::Picker:
                     p.picked = true;
+                    p.sampleRenderPos = toRenderPos(p.mouse.pos);
                     if (p.samplePos->setIfChanged(p.mouse.pos))
                     {
                         _sampleUpdate();
@@ -2389,6 +2430,7 @@ namespace tl
                 {
                     p.mouse.mode = Private::MouseMode::Picker;
                     p.picked = true;
+                    p.sampleRenderPos = toRenderPos(p.mouse.pos);
                     if (p.samplePos->setIfChanged(p.mouse.pos))
                     {
                         _sampleUpdate();
@@ -2620,6 +2662,7 @@ namespace tl
             {
                 p.viewPos->setIfChanged(viewPos);
                 p.zoom->setIfChanged(zoom);
+                _sampleFollowView();
             }
         }
 

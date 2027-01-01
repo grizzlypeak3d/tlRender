@@ -488,6 +488,7 @@ namespace tl
             void _fpsUpdate();
             void _videoFrameUpdate(const std::vector<VideoFrame>&);
             void _sampleUpdate();
+            void _sampleFollowView();
             void _scopeRead();
 
             FTK_PRIVATE();
