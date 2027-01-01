@@ -10,6 +10,7 @@
 #include <ImfFrameBuffer.h>
 #include <ImfInputPart.h>
 #include <ImfMultiPartInputFile.h>
+#include <ImfThreading.h>
 
 #include <array>
 #include <cstring>
@@ -146,9 +147,13 @@ namespace tl
             class File
             {
             public:
+                //! "numThreads" is how many of OpenEXR's threads may decode
+                //! the file, or zero for the calling thread alone.
                 File(
                     const std::string& fileName,
-                    const ftk::MemFile* mem)
+                    const ftk::MemFile* mem,
+                    int numThreads = 0) :
+                    _numThreads(numThreads)
                 {
                     // Open the file.
                     if (mem)
@@ -159,7 +164,7 @@ namespace tl
                     {
                         _s.reset(new IStream(fileName));
                     }
-                    _f.reset(new Imf::MultiPartInputFile(*_s));
+                    _f.reset(new Imf::MultiPartInputFile(*_s, numThreads));
 
                     // Get the tags: the first part's, and what the others
                     // have of their own.
@@ -541,6 +546,12 @@ namespace tl
                         }
                         else
                         {
+                            if (_numThreads > 1 && _readWindowed(
+                                imfPart, _layers[layer], displayWindow,
+                                dataWindow, out.image))
+                            {
+                                return out;
+                            }
                             Imf::FrameBuffer frameBuffer;
                             std::vector<char> buf(dataWindow.w() * cb);
                             for (int c = 0; c < channels; ++c)
@@ -604,6 +615,16 @@ namespace tl
                 }
 
             private:
+                struct Layer
+                {
+                    int part = 0;
+                    std::vector<std::string> channels;
+                    Imf::PixelType pixelType = Imf::PixelType::HALF;
+                    //! Whether this layer reads into planes rather than into
+                    //! interleaved pixels.
+                    bool planar = false;
+                };
+
                 //! Read one scanline at a time from the top of the window,
                 //! stopping at the first that is not there. Returns the row it
                 //! stopped on, which is one past the end when all were read.
@@ -624,6 +645,81 @@ namespace tl
                         }
                     }
                     return y;
+                }
+
+                //! Read a data window that is not the display window in one
+                //! call, so that OpenEXR decodes its chunks in parallel, then
+                //! put the rows in place. False when that could not be done:
+                //! the caller then reads line by line, which keeps what there
+                //! is of a file still being written.
+                static bool _readWindowed(
+                    Imf::InputPart& imfPart,
+                    const Layer& layer,
+                    const ftk::Box2I& displayWindow,
+                    const ftk::Box2I& dataWindow,
+                    const std::shared_ptr<ftk::Image>& image)
+                {
+                    const ftk::Box2I window = ftk::intersect(displayWindow, dataWindow);
+                    if (window.min.x > window.max.x || window.min.y > window.max.y)
+                    {
+                        return false;
+                    }
+                    const ftk::ImageInfo& info = image->getInfo();
+                    const int channels = ftk::getChannelCount(info.type);
+                    const int channelByteCount = ftk::getBitDepth(info.type) / 8;
+                    const size_t cb = static_cast<size_t>(channels) * channelByteCount;
+                    const size_t scb = info.size.w * cb;
+                    const size_t dataRow = dataWindow.w() * cb;
+
+                    std::vector<char> buf(dataRow * window.h());
+                    Imf::FrameBuffer frameBuffer;
+                    for (int c = 0; c < channels; ++c)
+                    {
+                        frameBuffer.insert(
+                            layer.channels[c],
+                            Imf::Slice(
+                                layer.pixelType,
+                                buf.data() -
+                                    static_cast<ptrdiff_t>(window.min.y) * static_cast<ptrdiff_t>(dataRow) -
+                                    static_cast<ptrdiff_t>(dataWindow.min.x) * static_cast<ptrdiff_t>(cb) +
+                                    (c * channelByteCount),
+                                cb,
+                                dataRow,
+                                1,
+                                1,
+                                0.F));
+                    }
+                    imfPart.setFrameBuffer(frameBuffer);
+                    try
+                    {
+                        imfPart.readPixels(window.min.y, window.max.y);
+                    }
+                    catch (const std::exception&)
+                    {
+                        return false;
+                    }
+
+                    const size_t left = (window.min.x - displayWindow.min.x) * cb;
+                    const size_t size = window.w() * cb;
+                    const size_t offset = (window.min.x - dataWindow.min.x) * cb;
+                    for (int y = displayWindow.min.y; y <= displayWindow.max.y; ++y)
+                    {
+                        uint8_t* p = image->getData() + ((y - displayWindow.min.y) * scb);
+                        if (y >= window.min.y && y <= window.max.y)
+                        {
+                            std::memset(p, 0, left);
+                            std::memcpy(
+                                p + left,
+                                buf.data() + (y - window.min.y) * dataRow + offset,
+                                size);
+                            std::memset(p + left + size, 0, scb - left - size);
+                        }
+                        else
+                        {
+                            std::memset(p, 0, scb);
+                        }
+                    }
+                    return true;
                 }
 
                 //! Blank the rows from the given one on. The image is not
@@ -675,17 +771,8 @@ namespace tl
 
                 std::unique_ptr<Imf::IStream> _s;
                 std::unique_ptr<Imf::MultiPartInputFile> _f;
+                int _numThreads = 0;
                 IOInfo _info;
-
-                struct Layer
-                {
-                    int part = 0;
-                    std::vector<std::string> channels;
-                    Imf::PixelType pixelType = Imf::PixelType::HALF;
-                    //! Whether this layer reads into planes rather than into
-                    //! interleaved pixels.
-                    bool planar = false;
-                };
 
                 //! Read three channel half images into planes.
                 //!
@@ -741,7 +828,13 @@ namespace tl
             const OTIO_NS::RationalTime& time,
             const IOOptions& options)
         {
-            return File(fileName, mem).read(fileName, time, options);
+            int numThreads = 0;
+            if (const auto i = options.find("SeqIO/Parallel");
+                i != options.end() && "1" == i->second)
+            {
+                numThreads = Imf::globalThreadCount();
+            }
+            return File(fileName, mem, numThreads).read(fileName, time, options);
         }
 
         double Decode::getSpeed(const IOInfo& info, double defaultSpeed) const

@@ -39,6 +39,9 @@ namespace tl
             void _pacedSecondDisplayEdge();
             void _pausedFrame();
             void _pacedSwitch();
+            void _slowSeq();
+            void _slowSeqSeek();
+            void _parallelReads();
         };
     }
 }

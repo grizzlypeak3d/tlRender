@@ -4,6 +4,7 @@
 #include <tlRender/IOTest/EXRTest.h>
 
 #include <tlRender/IO/EXR.h>
+#include <tlRender/IO/SeqDecode.h>
 #include <tlRender/IO/System.h>
 
 #include <ImfBoxAttribute.h>
@@ -16,7 +17,11 @@
 #include <ImfOutputPart.h>
 #include <ImfPartType.h>
 #include <ImfStringAttribute.h>
+#include <ImfThreading.h>
+#include <ImfTileDescription.h>
+#include <ImfTiledOutputPart.h>
 #include <ImfVecAttribute.h>
+#include <half.h>
 
 #include <ftk/Core/Assert.h>
 #include <ftk/Core/Context.h>
@@ -28,6 +33,7 @@
 #include <algorithm>
 #include <cstring>
 #include <sstream>
+#include <thread>
 
 namespace tl
 {
@@ -45,6 +51,7 @@ namespace tl
         void EXRTest::run()
         {
             _partial();
+            _parallel();
             _multipart();
             _dataWindowOutside();
             _enums();
@@ -637,6 +644,296 @@ namespace tl
                         [](uint8_t value) { return 0 == value; }));
                 }
             }
+        }
+
+        namespace
+        {
+            struct Part
+            {
+                Imath::Box2i displayWindow;
+                Imath::Box2i dataWindow;
+                Imf::Compression compression = Imf::ZIP_COMPRESSION;
+                std::vector<std::string> channels = { "R", "G", "B" };
+                Imf::PixelType pixelType = Imf::HALF;
+                bool tiled = false;
+            };
+
+            // Write parts with pixels that differ from each other, so that a
+            // row or a channel in the wrong place shows.
+            void writeParts(const std::string& fileName, const std::vector<Part>& parts)
+            {
+                std::vector<Imf::Header> headers;
+                for (size_t i = 0; i < parts.size(); ++i)
+                {
+                    const Part& part = parts[i];
+                    Imf::Header header(part.displayWindow, part.dataWindow);
+                    header.setName("part" + std::to_string(i));
+                    header.setType(part.tiled ? Imf::TILEDIMAGE : Imf::SCANLINEIMAGE);
+                    header.compression() = part.compression;
+                    if (part.tiled)
+                    {
+                        header.setTileDescription(
+                            Imf::TileDescription(32, 32, Imf::ONE_LEVEL));
+                    }
+                    for (const auto& c : part.channels)
+                    {
+                        // Parts of a file cannot share a channel name and a
+                        // layer, so the later parts have their own.
+                        header.channels().insert(
+                            i > 0 ? "p" + std::to_string(i) + "." + c : c,
+                            Imf::Channel(part.pixelType));
+                    }
+                    headers.push_back(header);
+                }
+                Imf::MultiPartOutputFile file(
+                    fileName.c_str(),
+                    headers.data(),
+                    static_cast<int>(headers.size()),
+                    false,
+                    0);
+                for (size_t i = 0; i < parts.size(); ++i)
+                {
+                    const Part& part = parts[i];
+                    const Imath::Box2i& dw = part.dataWindow;
+                    const size_t w = dw.max.x - dw.min.x + 1;
+                    const size_t h = dw.max.y - dw.min.y + 1;
+                    const size_t depth = Imf::HALF == part.pixelType ? 2 : 4;
+                    std::vector<std::vector<uint8_t> > planes;
+                    Imf::FrameBuffer frameBuffer;
+                    for (size_t c = 0; c < part.channels.size(); ++c)
+                    {
+                        std::vector<uint8_t> plane(w * h * depth);
+                        for (size_t j = 0; j < w * h; ++j)
+                        {
+                            const float value =
+                                ((j % w) * 7 + (j / w) * 13 + c * 31 + i * 57) % 101 / 101.F;
+                            if (Imf::HALF == part.pixelType)
+                            {
+                                const half v(value);
+                                std::memcpy(plane.data() + j * depth, &v, depth);
+                            }
+                            else
+                            {
+                                std::memcpy(plane.data() + j * depth, &value, depth);
+                            }
+                        }
+                        planes.push_back(std::move(plane));
+                        const std::string& name = part.channels[c];
+                        frameBuffer.insert(
+                            i > 0 ? "p" + std::to_string(i) + "." + name : name,
+                            Imf::Slice(
+                                part.pixelType,
+                                reinterpret_cast<char*>(planes.back().data()) -
+                                    static_cast<ptrdiff_t>(dw.min.x) * static_cast<ptrdiff_t>(depth) -
+                                    static_cast<ptrdiff_t>(dw.min.y) * static_cast<ptrdiff_t>(w * depth),
+                                depth,
+                                w * depth));
+                    }
+                    if (part.tiled)
+                    {
+                        Imf::TiledOutputPart out(file, static_cast<int>(i));
+                        out.setFrameBuffer(frameBuffer);
+                        out.writeTiles(0, out.numXTiles() - 1, 0, out.numYTiles() - 1);
+                    }
+                    else
+                    {
+                        Imf::OutputPart out(file, static_cast<int>(i));
+                        out.setFrameBuffer(frameBuffer);
+                        out.writePixels(static_cast<int>(h));
+                    }
+                }
+            }
+        }
+
+        void EXRTest::_parallel()
+        {
+            // A frame decoded with OpenEXR's threads is the frame decoded
+            // without them, to the byte.
+            auto readSystem = _context->getSystem<ReadSystem>();
+            auto readPlugin = readSystem->getPlugin<exr::ReadPlugin>();
+            auto decode = readPlugin->decode();
+            if (std::thread::hardware_concurrency() >= 4)
+            {
+                FTK_CHECK(Imf::globalThreadCount() > 1);
+            }
+            const int threadCount = Imf::globalThreadCount();
+            Imf::setGlobalThreadCount(4);
+
+            int count = 0;
+            const auto compare = [this, &decode, &count](const std::string& fileName)
+            {
+                IOInfo info;
+                try
+                {
+                    info = decode->getInfo(fileName, nullptr);
+                }
+                catch (const std::exception&)
+                {
+                    return;
+                }
+                for (size_t layer = 0; layer < info.video.size(); ++layer)
+                {
+                    IOOptions options;
+                    options["Layer"] = std::to_string(layer);
+                    VideoData data[2];
+                    bool failed[2] = { false, false };
+                    for (int i = 0; i < 2; ++i)
+                    {
+                        if (i > 0)
+                        {
+                            options["SeqIO/Parallel"] = "1";
+                        }
+                        try
+                        {
+                            data[i] = decode->readVideo(
+                                fileName,
+                                nullptr,
+                                OTIO_NS::RationalTime(0.0, 24.0),
+                                options);
+                        }
+                        catch (const std::exception&)
+                        {
+                            failed[i] = true;
+                        }
+                    }
+                    FTK_CHECK(failed[0] == failed[1]);
+                    if (!failed[0] && !failed[1])
+                    {
+                        FTK_CHECK(data[0].image->getInfo() == data[1].image->getInfo());
+                        FTK_CHECK(0 == std::memcmp(
+                            data[0].image->getData(),
+                            data[1].image->getData(),
+                            data[0].image->getByteCount()));
+                    }
+                    ++count;
+                }
+            };
+
+            // Enough scanlines for several of the largest blocks.
+            const int w = 64;
+            const int h = 600;
+            const Imath::Box2i full(Imath::V2i(0, 0), Imath::V2i(w - 1, h - 1));
+            const Imath::Box2i over(Imath::V2i(-10, -10), Imath::V2i(w + 9, h + 9));
+            const Imath::Box2i crop(Imath::V2i(7, 13), Imath::V2i(w - 20, h - 30));
+            const Imath::Box2i offset(Imath::V2i(100, 50), Imath::V2i(100 + w - 1, 50 + h - 1));
+            // Wholly to the right of the display window, to the left, and
+            // below it.
+            const Imath::Box2i right(Imath::V2i(w + 5, 0), Imath::V2i(w + 20, h - 1));
+            const Imath::Box2i left(Imath::V2i(-30, 0), Imath::V2i(-10, h - 1));
+            const Imath::Box2i below(Imath::V2i(0, h + 5), Imath::V2i(w - 1, h + 40));
+            const std::filesystem::path dir = _getTempDir() / "EXRParallel";
+            std::filesystem::create_directories(dir);
+            int file = 0;
+            const auto next = [&dir, &file]
+            {
+                return ftk::fromFileSystem(
+                    dir / ("Parallel" + std::to_string(file++) + ".exr"));
+            };
+            try
+            {
+                for (int i = 0; i < Imf::NUM_COMPRESSION_METHODS; ++i)
+                {
+                    Part part;
+                    part.compression = static_cast<Imf::Compression>(i);
+                    part.displayWindow = full;
+                    for (const auto& dataWindow : { full, over, crop })
+                    {
+                        part.dataWindow = dataWindow;
+                        const std::string fileName = next();
+                        writeParts(fileName, { part });
+                        compare(fileName);
+
+                        // Cut short, as a file still being written is.
+                        std::vector<uint8_t> whole;
+                        {
+                            auto io = ftk::FileIO::create(fileName, ftk::FileMode::Read);
+                            whole.resize(io->getSize());
+                            io->read(whole.data(), whole.size());
+                        }
+                        for (const size_t tenths : { 3, 9 })
+                        {
+                            const std::string cutName = next();
+                            {
+                                auto io = ftk::FileIO::create(cutName, ftk::FileMode::Write);
+                                io->write(whole.data(), whole.size() * tenths / 10);
+                            }
+                            compare(cutName);
+                        }
+                    }
+                }
+
+                // Other channels, windows and layouts.
+                std::vector<Part> parts;
+                {
+                    Part part;
+                    part.displayWindow = full;
+                    part.dataWindow = full;
+                    part.channels = { "R", "G", "B", "A" };
+                    parts.push_back(part);
+                    part.pixelType = Imf::FLOAT;
+                    part.compression = Imf::PIZ_COMPRESSION;
+                    parts.push_back(part);
+                    part.displayWindow = offset;
+                    part.dataWindow = offset;
+                    parts.push_back(part);
+                    part.dataWindow = full;
+                    parts.push_back(part);
+                    part.displayWindow = full;
+                    for (const auto& dataWindow : { right, left, below })
+                    {
+                        part.dataWindow = dataWindow;
+                        parts.push_back(part);
+                    }
+                    part.tiled = true;
+                    part.dataWindow = full;
+                    parts.push_back(part);
+                    part.dataWindow = over;
+                    parts.push_back(part);
+                }
+                for (const auto& part : parts)
+                {
+                    const std::string fileName = next();
+                    writeParts(fileName, { part });
+                    compare(fileName);
+                }
+
+                // More than one part.
+                {
+                    Part a;
+                    a.displayWindow = full;
+                    a.dataWindow = full;
+                    Part b = a;
+                    b.dataWindow = crop;
+                    b.compression = Imf::PIZ_COMPRESSION;
+                    const std::string fileName = next();
+                    writeParts(fileName, { a, b });
+                    compare(fileName);
+                }
+
+                // A still reads once, however it was asked for.
+                {
+                    Part part;
+                    part.displayWindow = full;
+                    part.dataWindow = full;
+                    const std::string fileName = ftk::fromFileSystem(dir / "Still.exr");
+                    writeParts(fileName, { part });
+                    auto seq = SeqDecode::create(ftk::Path(fileName), {}, decode);
+                    const OTIO_NS::RationalTime time(0.0, 24.0);
+                    IOOptions parallel;
+                    parallel["SeqIO/Parallel"] = "1";
+                    const auto first = seq->readVideo(time, parallel).image;
+                    FTK_CHECK(first);
+                    FTK_CHECK(first == seq->readVideo(time).image);
+                    FTK_CHECK(first == seq->readVideo(time, parallel).image);
+                }
+            }
+            catch (const std::exception& e)
+            {
+                _error(e.what());
+            }
+            _print(ftk::Format("Parallel EXR decoding: {0} layers compared").arg(count));
+            Imf::setGlobalThreadCount(threadCount);
+            std::filesystem::remove_all(dir);
         }
 
         void EXRTest::_partial()

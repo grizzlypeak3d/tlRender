@@ -162,8 +162,21 @@ namespace tl
         return out;
     }
 
+    bool Player::Private::isSkipping() const
+    {
+        return thread.state.playing && !playEveryFrameThread;
+    }
+
+    double Player::Private::getAhead(const OTIO_NS::RationalTime& time) const
+    {
+        const double d = time.rescaled_to(thread.state.currentTime.rate()).value() -
+            thread.state.currentTime.value();
+        return CacheDir::Reverse == thread.cacheDir ? -d : d;
+    }
+
     void Player::Private::clearRequests()
     {
+        thread.declined.clear();
         std::vector<std::vector<uint64_t> > ids(1 + thread.state.compare.size());
         for (const auto& i : thread.videoRequests)
         {
@@ -194,6 +207,7 @@ namespace tl
         // playhead was going, and the reader started again from a
         // keyframe: scrubbing back and forth over a long GOP movie was
         // mostly that.
+        thread.declined.clear();
         std::vector<std::vector<uint64_t> > ids(1 + thread.state.compare.size());
         {
             const auto looped = tl::loop(
@@ -455,6 +469,7 @@ namespace tl
         return
             playback == other.playback &&
             playing == other.playing &&
+            speed == other.speed &&
             currentTime == other.currentTime &&
             inOutRange == other.inOutRange &&
             compare == other.compare &&
@@ -539,6 +554,28 @@ namespace tl
             }
         }
 
+        // Forget the declined frames that can be asked for again.
+        if (!isSkipping())
+        {
+            thread.declined.clear();
+        }
+        else
+        {
+            auto i = thread.declined.begin();
+            while (i != thread.declined.end())
+            {
+                const double ahead = getAhead(i->first);
+                if (ahead < 0.0 || ahead > i->second)
+                {
+                    i = thread.declined.erase(i);
+                }
+                else
+                {
+                    ++i;
+                }
+            }
+        }
+
         // Fill the video cache.
         if (hasVideo())
         {
@@ -546,7 +583,8 @@ namespace tl
             {
                 const OTIO_NS::RationalTime timeLooped = tl::loop(time, videoLoopRange);
                 const auto j = thread.videoCache.find(timeLooped);
-                if (j == thread.videoCache.end())
+                if (j == thread.videoCache.end() &&
+                    thread.declined.find(timeLooped) == thread.declined.end())
                 {
                     const auto k = thread.videoRequests.find(timeLooped);
                     if (k == thread.videoRequests.end())
@@ -556,7 +594,7 @@ namespace tl
                         ioOptions2["Layer"] = ftk::Format("{0}").arg(thread.state.videoLayer);
                         const IOOptions ioOptionsA = ioOptions2;
                         requests.clear();
-                        requests.push_back(timeline->getVideo(timeLooped, ioOptions2));
+                        requests.push_back(timeline->getVideo(timeLooped, ioOptions2, true));
 
                         for (size_t k = 0; k < thread.state.compare.size(); ++k)
                         {
@@ -589,7 +627,7 @@ namespace tl
                             else
                             {
                                 requests.push_back(
-                                    thread.state.compare[k]->getVideo(t2, ioOptions2));
+                                    thread.state.compare[k]->getVideo(t2, ioOptions2, true));
                             }
                         }
                     }
@@ -779,6 +817,16 @@ namespace tl
                 if (!declined)
                 {
                     thread.videoCache[time] = videoFrameList;
+                }
+                else if (isSkipping())
+                {
+                    // Ahead of the playhead, it was declined as too near:
+                    // asking again would only have it declined again.
+                    const double ahead = getAhead(time);
+                    if (ahead >= 0.0)
+                    {
+                        thread.declined[time] = ahead;
+                    }
                 }
                 videoRequestsIt = thread.videoRequests.erase(videoRequestsIt);
                 out = true;

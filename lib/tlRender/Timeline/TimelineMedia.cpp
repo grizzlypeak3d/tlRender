@@ -500,7 +500,7 @@ namespace tl
             if (auto seq = _getSeqDecode(mediaReference, optionsMerged))
             {
                 out = p.submitRead(
-                    [seq, time, optionsMerged]
+                    [seq, time, optionsMerged](bool)
                     {
                         return seq->readVideo(time, optionsMerged);
                     });
