@@ -97,9 +97,6 @@ namespace tl
             //! color sample is the average of.
             const int sampleSizeMax = 99;
 
-            //! The most pixels of the viewport, across and down, that are
-            //! read back for one color sample.
-            const int sampleReadMax = 512;
         }
 
         struct Viewport::Private
@@ -161,9 +158,6 @@ namespace tl
             std::optional<ftk::V2I> sampleRenderPos;
             enum class Resample { None, Wait, Read };
             Resample resample = Resample::None;
-            //! The view that was drawn when a sample became ready to read:
-            //! one read with another view would be of the wrong place.
-            std::pair<ftk::V2I, double> resampleView = std::make_pair(ftk::V2I(), 1.0);
             bool resampleOnFrames = false;
             std::shared_ptr<ftk::Observable<ftk::V2I> > samplePos;
             std::shared_ptr<ftk::Observable<int> > sampleSize;
@@ -176,6 +170,14 @@ namespace tl
 
             bool doRender = false;
             std::shared_ptr<ftk::gl::OffscreenBuffer> scopeBuffer;
+            //! The pixels the color sample is of, drawn one to one into a
+            //! buffer of their own, and which pixels of the picture they
+            //! are: what is read does not depend on the view or on how it
+            //! is filtered. The block a drawing was last asked for is kept
+            //! so that it is asked for once.
+            std::shared_ptr<ftk::gl::OffscreenBuffer> sampleBuffer;
+            std::optional<ftk::Box2I> sampleBlock;
+            std::optional<ftk::Box2I> sampleBlockAsked;
             std::shared_ptr<ftk::gl::OffscreenBuffer> buffer;
             std::shared_ptr<ftk::gl::OffscreenBuffer> bgBuffer;
             std::shared_ptr<ftk::gl::OffscreenBuffer> fgBuffer;
@@ -186,6 +188,7 @@ namespace tl
             std::shared_ptr<ftk::gpu::OffscreenBuffer> gpuBgBuffer;
             std::shared_ptr<ftk::gpu::OffscreenBuffer> gpuFgBuffer;
             std::shared_ptr<ftk::gpu::OffscreenBuffer> gpuScopeBuffer;
+            std::shared_ptr<ftk::gpu::OffscreenBuffer> gpuSampleBuffer;
 #endif // TLRENDER_GPU
             HDR_EOTF hdrTransfer = HDR_EOTF::SDR;
             float hdrWhite = 203.F;
@@ -547,6 +550,8 @@ namespace tl
             p.pick->setIfChanged(std::nullopt);
             p.colorSample->setIfChanged(std::nullopt);
             p.sampleRenderPos.reset();
+            p.sampleBlock.reset();
+            p.sampleBlockAsked.reset();
             p.playbackObserver.reset();
             p.videoFrameObserver.reset();
             p.droppedFramesObserver.reset();
@@ -854,39 +859,6 @@ namespace tl
             return out;
         }
 
-        std::vector<ftk::Color4F> Viewport::_getColorSamples(const std::vector<ftk::V2I>& value)
-        {
-            FTK_P();
-#if defined(TLRENDER_GPU)
-            if (p.gpuBuffer)
-            {
-                return p.gpuBuffer->getPixels(value);
-            }
-#endif // TLRENDER_GPU
-            if (p.buffer)
-            {
-                return p.buffer->getPixels(value);
-            }
-            return std::vector<ftk::Color4F>(value.size());
-        }
-
-        ftk::Color4F Viewport::getColorSampleAverage(const ftk::Box2I& value)
-        {
-            FTK_P();
-            ftk::Color4F out;
-#if defined(TLRENDER_GPU)
-            if (p.gpuBuffer)
-            {
-                return p.gpuBuffer->getPixelAverage(value);
-            }
-#endif // TLRENDER_GPU
-            if (p.buffer)
-            {
-                out = p.buffer->getPixelAverage(value);
-            }
-            return out;
-        }
-
         std::shared_ptr<ftk::IObservable<ftk::V2I> > Viewport::observeSamplePos() const
         {
             return _p->samplePos;
@@ -1177,128 +1149,39 @@ namespace tl
             std::optional<ftk::Color4F> color;
             if (pixel.has_value())
             {
-                const double zoom = p.zoom->get();
-                const int size = p.sampleSize->get();
-                if (p.sampleRenderPos.has_value() && zoom >= 1.0)
+                const auto block = _getSampleBlock();
+                bool drawn = false;
+                if (block.has_value() && p.sampleBlock == block)
                 {
-                    // One reading for each pixel of the picture, at the
-                    // middle of where it is drawn, so that each counts the
-                    // same whatever the zoom: averaging everything drawn
-                    // gave the pixels that came out a little wider more
-                    // weight, and the color moved as the view zoomed. Kept
-                    // to what is in the view, and to a size that is still
-                    // quick to read back: past it, the middle of them.
-                    const ftk::V2I& viewPos = p.viewPos->get();
-                    const ftk::Size2I viewSize = getGeometry().size();
-                    const ftk::Size2I renderSize = _getRenderSize();
-                    const int half = (size - 1) / 2;
-                    const ftk::V2I& r = *p.sampleRenderPos;
-                    const ftk::V2I center(
-                        static_cast<int>(std::floor(viewPos.x + (r.x + .5) * zoom)),
-                        static_cast<int>(std::floor(viewPos.y + (r.y + .5) * zoom)));
-                    // With a filter that blends the picture's pixels as it
-                    // is magnified, the middle of a pixel is seldom the
-                    // middle of a pixel of the view, and the nearest one is
-                    // part way to the pixel beside it: each reading is of
-                    // the four around the middle, weighed by how near they
-                    // are, and over a block the blending cancels. Without
-                    // such a filter the pixel of the view that holds the
-                    // middle is the picture's pixel itself.
-                    const bool blended =
-                        p.imageOptions->isEmpty() ||
-                        p.imageOptions->getItem(0).imageFilters.magnify !=
-                            ftk::ImageFilter::Nearest;
-                    std::vector<ftk::V2I> positions;
-                    std::vector<float> weights;
-                    for (int y = r.y - half; y < r.y - half + size; ++y)
+                    // The pixels themselves, drawn one to one.
+                    const ftk::Box2I all(0, 0, block->w(), block->h());
+#if defined(TLRENDER_GPU)
+                    if (p.gpuSampleBuffer)
                     {
-                        for (int x = r.x - half; x < r.x - half + size; ++x)
-                        {
-                            if (x < 0 || y < 0 || x >= renderSize.w || y >= renderSize.h)
-                            {
-                                continue;
-                            }
-                            const double cx = viewPos.x + (x + .5) * zoom;
-                            const double cy = viewPos.y + (y + .5) * zoom;
-                            const ftk::V2I at(
-                                static_cast<int>(std::floor(cx)),
-                                static_cast<int>(std::floor(cy)));
-                            if (at.x < 0 || at.y < 0 ||
-                                at.x >= viewSize.w || at.y >= viewSize.h ||
-                                std::abs(at.x - center.x) > sampleReadMax / 2 ||
-                                std::abs(at.y - center.y) > sampleReadMax / 2)
-                            {
-                                continue;
-                            }
-                            if (!blended)
-                            {
-                                positions.push_back(at);
-                                weights.push_back(1.F);
-                                continue;
-                            }
-                            const double ux = cx - .5;
-                            const double uy = cy - .5;
-                            const int x0 = static_cast<int>(std::floor(ux));
-                            const int y0 = static_cast<int>(std::floor(uy));
-                            const float fx = static_cast<float>(ux - x0);
-                            const float fy = static_cast<float>(uy - y0);
-                            for (int k = 0; k < 4; ++k)
-                            {
-                                const int dx = k % 2;
-                                const int dy = k / 2;
-                                positions.push_back(ftk::V2I(
-                                    std::clamp(x0 + dx, 0, viewSize.w - 1),
-                                    std::clamp(y0 + dy, 0, viewSize.h - 1)));
-                                weights.push_back(
-                                    (dx ? fx : 1.F - fx) *
-                                    (dy ? fy : 1.F - fy));
-                            }
-                        }
+                        color = p.gpuSampleBuffer->getPixelAverage(all);
+                        drawn = true;
                     }
-                    if (!positions.empty())
+#endif // TLRENDER_GPU
+                    if (!drawn && p.sampleBuffer)
                     {
-                        double sum[4] = { 0.0, 0.0, 0.0, 0.0 };
-                        double count = 0.0;
-                        const auto samples = _getColorSamples(positions);
-                        for (size_t k = 0; k < samples.size() && k < weights.size(); ++k)
-                        {
-                            sum[0] += samples[k].r * weights[k];
-                            sum[1] += samples[k].g * weights[k];
-                            sum[2] += samples[k].b * weights[k];
-                            sum[3] += samples[k].a * weights[k];
-                            count += weights[k];
-                        }
-                        count = std::max(count, .000001);
-                        color = ftk::Color4F(
-                            static_cast<float>(sum[0] / count),
-                            static_cast<float>(sum[1] / count),
-                            static_cast<float>(sum[2] / count),
-                            static_cast<float>(sum[3] / count));
-                    }
-                    else
-                    {
-                        // Out of the view: as it was.
-                        color = p.colorSample->get();
+                        color = p.sampleBuffer->getPixelAverage(all);
+                        drawn = true;
                     }
                 }
-                else if (const auto box = size > 1 ?
-                    getSampleBox() :
-                    std::optional<ftk::Box2I>())
+                if (!drawn)
                 {
-                    // Zoomed out there are fewer pixels drawn than the
-                    // picture has, and what is read is the average of
-                    // those.
-                    const ftk::V2I center = ftk::center(*box);
-                    const ftk::Box2I limit(
-                        center.x - sampleReadMax / 2,
-                        center.y - sampleReadMax / 2,
-                        sampleReadMax,
-                        sampleReadMax);
-                    color = getColorSampleAverage(ftk::intersect(*box, limit));
-                }
-                else
-                {
+                    // Not drawn yet, as after a pick of other pixels: the
+                    // color under the position in the view for now, which
+                    // is near it, and the pixels themselves once they have
+                    // been drawn.
                     color = getColorSample(pos);
+                    if (block.has_value() && p.sampleBlockAsked != block)
+                    {
+                        p.sampleBlockAsked = block;
+                        p.resample = Private::Resample::Wait;
+                        p.doRender = true;
+                        setDrawUpdate();
+                    }
                 }
             }
             p.colorSample->setIfChanged(color);
@@ -1308,27 +1191,44 @@ namespace tl
         {
             FTK_P();
             // The sample is of a pixel of the picture, so when the view
-            // moves it stays on that pixel: its position is the middle of
-            // where the pixel is now drawn, and the color is read again
-            // once the view has been drawn there. Moved out of the view
-            // there is nothing to read, and the color is left as it was.
+            // moves its position is the middle of where that pixel is now
+            // drawn. The color does not change with the view: it is read
+            // from the pixels themselves.
             if (p.picked && p.sampleRenderPos.has_value())
             {
                 const ftk::V2I& r = *p.sampleRenderPos;
                 const ftk::V2I a = fromRenderPos(r);
                 const ftk::V2I b = fromRenderPos(ftk::V2I(r.x + 1, r.y + 1));
-                const ftk::V2I pos(a.x + (b.x - a.x) / 2, a.y + (b.y - a.y) / 2);
-                // Read again whether or not the position came out the
-                // same: zoomed about the sample itself it does, and the
-                // pixels around it are drawn somewhere else.
-                p.samplePos->setIfChanged(pos);
-                const ftk::Size2I size = getGeometry().size();
-                if (pos.x >= 0 && pos.y >= 0 && pos.x < size.w && pos.y < size.h)
-                {
-                    p.resample = Private::Resample::Wait;
-                }
+                p.samplePos->setIfChanged(
+                    ftk::V2I(a.x + (b.x - a.x) / 2, a.y + (b.y - a.y) / 2));
                 setDrawUpdate();
             }
+        }
+
+        std::optional<ftk::Box2I> Viewport::_getSampleBlock() const
+        {
+            FTK_P();
+            std::optional<ftk::Box2I> out;
+            const ftk::Size2I renderSize = _getRenderSize();
+            if (p.picked && p.sampleRenderPos.has_value() && renderSize.isValid())
+            {
+                // The pixels around the one that was picked, kept to the
+                // picture.
+                const int size = p.sampleSize->get();
+                const int half = (size - 1) / 2;
+                const ftk::V2I& r = *p.sampleRenderPos;
+                const ftk::V2I min(
+                    std::max(0, r.x - half),
+                    std::max(0, r.y - half));
+                const ftk::V2I max(
+                    std::min(renderSize.w, r.x - half + size) - 1,
+                    std::min(renderSize.h, r.y - half + size) - 1);
+                if (max.x >= min.x && max.y >= min.y)
+                {
+                    out = ftk::Box2I(min, max);
+                }
+            }
+            return out;
         }
 
         bool Viewport::isInputEnabled() const
@@ -1443,24 +1343,10 @@ namespace tl
             _fpsUpdate();
             if (Private::Resample::Read == p.resample)
             {
-                if (p.viewPosZoom->get() == p.resampleView)
-                {
-                    p.resample = Private::Resample::None;
-                    // Through the same path as a pick: a comparison can
-                    // bring a different image under the position, or none
-                    // at all.
-                    _sampleUpdate();
-                }
-                else
-                {
-                    // The view has moved since that drawing, as it does
-                    // every frame while zooming: what was drawn is not
-                    // where the sample is now, and reading it gave the
-                    // color of another place for a frame. The drawing of
-                    // this view is the one to read.
-                    p.resample = Private::Resample::Wait;
-                    setDrawUpdate();
-                }
+                p.resample = Private::Resample::None;
+                // Through the same path as a pick: a comparison can bring a
+                // different image under the position, or none at all.
+                _sampleUpdate();
             }
             if (p.scopeRead)
             {
@@ -1823,6 +1709,56 @@ namespace tl
                     {
                         p.scopeBuffer.reset();
                     }
+
+                    // Draw the pixels the color sample is of, one to one,
+                    // with everything the picture is drawn with: what the
+                    // view shows of them depends on its zoom and filters,
+                    // and below one to one it does not show them all.
+                    if (const auto block = _getSampleBlock())
+                    {
+                        const ftk::Size2I sampleSize = block->size();
+                        if (ftk::gl::doCreate(
+                            p.sampleBuffer,
+                            sampleSize,
+                            bufferType,
+                            offscreenBufferOptions))
+                        {
+                            p.sampleBuffer = ftk::gl::OffscreenBuffer::create(
+                                sampleSize,
+                                bufferType,
+                                offscreenBufferOptions);
+                        }
+                        ftk::gl::OffscreenBufferBinding binding(p.sampleBuffer);
+                        render->setRenderSize(sampleSize);
+                        render->setViewport(ftk::Box2I(0, 0, sampleSize.w, sampleSize.h));
+                        render->clearViewport(ftk::Color4F(0.F, 0.F, 0.F, 0.F));
+                        render->setTransform(
+                            ftk::ortho(
+                                0.F,
+                                static_cast<float>(sampleSize.w),
+                                static_cast<float>(sampleSize.h),
+                                0.F,
+                                -1.F,
+                                1.F) *
+                            ftk::translate(ftk::V3F(
+                                static_cast<float>(-block->min.x),
+                                static_cast<float>(-block->min.y),
+                                0.F)));
+                        render->drawVideo(
+                            p.videoFrame,
+                            boxes,
+                            p.imageOptions->get(),
+                            p.displayOptions->get(),
+                            compareOptions,
+                            p.colorBuffer->get());
+                        p.sampleBlock = block;
+                    }
+                    else
+                    {
+                        p.sampleBuffer.reset();
+                        p.sampleBlock.reset();
+                        p.sampleBlockAsked.reset();
+                    }
                 }
                 catch (const std::exception& e)
                 {
@@ -1910,7 +1846,6 @@ namespace tl
                 // This drawing carries the new picture; the next tick
                 // reads it.
                 p.resample = Private::Resample::Read;
-                p.resampleView = p.viewPosZoom->get();
             }
         }
 
@@ -2129,6 +2064,49 @@ namespace tl
                     {
                         p.gpuScopeBuffer.reset();
                     }
+
+                    // The pixels the color sample is of, as with OpenGL.
+                    if (const auto block = _getSampleBlock())
+                    {
+                        const ftk::Size2I sampleSize = block->size();
+                        if (!p.gpuSampleBuffer ||
+                            p.gpuSampleBuffer->getSize() != sampleSize ||
+                            p.gpuSampleBuffer->getType() != bufferType)
+                        {
+                            p.gpuSampleBuffer = ftk::gpu::OffscreenBuffer::create(
+                                system,
+                                sampleSize,
+                                bufferType);
+                        }
+                        TargetScope scope(gpuRender, p.gpuSampleBuffer);
+                        render->setRenderSize(sampleSize);
+                        render->setTransform(
+                            ftk::ortho(
+                                0.F,
+                                static_cast<float>(sampleSize.w),
+                                static_cast<float>(sampleSize.h),
+                                0.F,
+                                -1.F,
+                                1.F) *
+                            ftk::translate(ftk::V3F(
+                                static_cast<float>(-block->min.x),
+                                static_cast<float>(-block->min.y),
+                                0.F)));
+                        render->drawVideo(
+                            p.videoFrame,
+                            boxes,
+                            p.imageOptions->get(),
+                            p.displayOptions->get(),
+                            compareOptions,
+                            p.colorBuffer->get());
+                        p.sampleBlock = block;
+                    }
+                    else
+                    {
+                        p.gpuSampleBuffer.reset();
+                        p.sampleBlock.reset();
+                        p.sampleBlockAsked.reset();
+                    }
                 }
                 catch (const std::exception& e)
                 {
@@ -2207,7 +2185,6 @@ namespace tl
             if (Private::Resample::Wait == p.resample)
             {
                 p.resample = Private::Resample::Read;
-                p.resampleView = p.viewPosZoom->get();
             }
         }
 #else // TLRENDER_GPU

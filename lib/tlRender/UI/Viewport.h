@@ -336,11 +336,6 @@ namespace tl
             //!   every frame stalls the playback being sampled.
             TL_UI_API ftk::Color4F getColorSample(const ftk::V2I&);
 
-            //! Sample the average color of a box of the viewport, in its
-            //! own coordinates, read back as getColorSample() reads one
-            //! position.
-            TL_UI_API ftk::Color4F getColorSampleAverage(const ftk::Box2I&);
-
             //! Observe the sample position, in the viewport's own
             //! coordinates.
             TL_UI_API std::shared_ptr<ftk::IObservable<ftk::V2I> > observeSamplePos() const;
@@ -356,11 +351,9 @@ namespace tl
             //! Set the sample size.
             TL_UI_API void setSampleSize(int);
 
-            //! Get the box of the viewport, in its own coordinates, that
-            //! the color sample is the average of: the pixels of the
-            //! picture around the sample position, as many as the sample
-            //! size, as they are drawn. Unset when the position is not over
-            //! an image.
+            //! Get the box of the viewport, in its own coordinates, where
+            //! the pixels the color sample is the average of are drawn, for
+            //! marking them. Unset when the position is not over an image.
             TL_UI_API std::optional<ftk::Box2I> getSampleBox() const;
 
             //! Observe picking. Unset when the position is not over an
@@ -369,6 +362,14 @@ namespace tl
 
             //! Observe the color sample. Unset when the position is not
             //! over an image.
+            //!
+            //! It is the average of the pixels of the picture around the
+            //! one that was picked, as many as the sample size, drawn one
+            //! to one with everything the picture is drawn with: the same
+            //! at any zoom and with any filter, and while those pixels are
+            //! out of the view. They are drawn after the pick, so the
+            //! first value is the color under the position in the view,
+            //! and theirs follows with the next drawing.
             TL_UI_API std::shared_ptr<ftk::IObservable<std::optional<ftk::Color4F> > > observeColorSample() const;
 
             //! Sample the image at the given image pixel, as the pick mouse
@@ -487,9 +488,9 @@ namespace tl
             ftk::V2I _fromSourcePixel(const ftk::V2I&) const;
             void _fpsUpdate();
             void _videoFrameUpdate(const std::vector<VideoFrame>&);
-            std::vector<ftk::Color4F> _getColorSamples(const std::vector<ftk::V2I>&);
             void _sampleUpdate();
             void _sampleFollowView();
+            std::optional<ftk::Box2I> _getSampleBlock() const;
             void _scopeRead();
 
             FTK_PRIVATE();
