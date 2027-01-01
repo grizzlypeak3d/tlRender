@@ -161,6 +161,9 @@ namespace tl
             std::optional<ftk::V2I> sampleRenderPos;
             enum class Resample { None, Wait, Read };
             Resample resample = Resample::None;
+            //! The view that was drawn when a sample became ready to read:
+            //! one read with another view would be of the wrong place.
+            std::pair<ftk::V2I, double> resampleView = std::make_pair(ftk::V2I(), 1.0);
             bool resampleOnFrames = false;
             std::shared_ptr<ftk::Observable<ftk::V2I> > samplePos;
             std::shared_ptr<ftk::Observable<int> > sampleSize;
@@ -1193,12 +1196,18 @@ namespace tl
                     const ftk::V2I center(
                         static_cast<int>(std::floor(viewPos.x + (r.x + .5) * zoom)),
                         static_cast<int>(std::floor(viewPos.y + (r.y + .5) * zoom)));
-                    // The middle of a pixel is seldom the middle of a
-                    // pixel of the view, so each reading is of the four
-                    // around it, weighed by how near they are: with a
-                    // filter that blends the picture's pixels as it is
-                    // magnified, the nearest one alone is part way to the
-                    // pixel beside it, and the color moved with the zoom.
+                    // With a filter that blends the picture's pixels as it
+                    // is magnified, the middle of a pixel is seldom the
+                    // middle of a pixel of the view, and the nearest one is
+                    // part way to the pixel beside it: each reading is of
+                    // the four around the middle, weighed by how near they
+                    // are, and over a block the blending cancels. Without
+                    // such a filter the pixel of the view that holds the
+                    // middle is the picture's pixel itself.
+                    const bool blended =
+                        p.imageOptions->isEmpty() ||
+                        p.imageOptions->getItem(0).imageFilters.magnify !=
+                            ftk::ImageFilter::Nearest;
                     std::vector<ftk::V2I> positions;
                     std::vector<float> weights;
                     for (int y = r.y - half; y < r.y - half + size; ++y)
@@ -1219,6 +1228,12 @@ namespace tl
                                 std::abs(at.x - center.x) > sampleReadMax / 2 ||
                                 std::abs(at.y - center.y) > sampleReadMax / 2)
                             {
+                                continue;
+                            }
+                            if (!blended)
+                            {
+                                positions.push_back(at);
+                                weights.push_back(1.F);
                                 continue;
                             }
                             const double ux = cx - .5;
@@ -1303,15 +1318,16 @@ namespace tl
                 const ftk::V2I a = fromRenderPos(r);
                 const ftk::V2I b = fromRenderPos(ftk::V2I(r.x + 1, r.y + 1));
                 const ftk::V2I pos(a.x + (b.x - a.x) / 2, a.y + (b.y - a.y) / 2);
-                if (p.samplePos->setIfChanged(pos))
+                // Read again whether or not the position came out the
+                // same: zoomed about the sample itself it does, and the
+                // pixels around it are drawn somewhere else.
+                p.samplePos->setIfChanged(pos);
+                const ftk::Size2I size = getGeometry().size();
+                if (pos.x >= 0 && pos.y >= 0 && pos.x < size.w && pos.y < size.h)
                 {
-                    const ftk::Size2I size = getGeometry().size();
-                    if (pos.x >= 0 && pos.y >= 0 && pos.x < size.w && pos.y < size.h)
-                    {
-                        p.resample = Private::Resample::Wait;
-                    }
-                    setDrawUpdate();
+                    p.resample = Private::Resample::Wait;
                 }
+                setDrawUpdate();
             }
         }
 
@@ -1427,10 +1443,24 @@ namespace tl
             _fpsUpdate();
             if (Private::Resample::Read == p.resample)
             {
-                p.resample = Private::Resample::None;
-                // Through the same path as a pick: a comparison can bring a
-                // different image under the position, or none at all.
-                _sampleUpdate();
+                if (p.viewPosZoom->get() == p.resampleView)
+                {
+                    p.resample = Private::Resample::None;
+                    // Through the same path as a pick: a comparison can
+                    // bring a different image under the position, or none
+                    // at all.
+                    _sampleUpdate();
+                }
+                else
+                {
+                    // The view has moved since that drawing, as it does
+                    // every frame while zooming: what was drawn is not
+                    // where the sample is now, and reading it gave the
+                    // color of another place for a frame. The drawing of
+                    // this view is the one to read.
+                    p.resample = Private::Resample::Wait;
+                    setDrawUpdate();
+                }
             }
             if (p.scopeRead)
             {
@@ -1880,6 +1910,7 @@ namespace tl
                 // This drawing carries the new picture; the next tick
                 // reads it.
                 p.resample = Private::Resample::Read;
+                p.resampleView = p.viewPosZoom->get();
             }
         }
 
@@ -2176,6 +2207,7 @@ namespace tl
             if (Private::Resample::Wait == p.resample)
             {
                 p.resample = Private::Resample::Read;
+                p.resampleView = p.viewPosZoom->get();
             }
         }
 #else // TLRENDER_GPU
