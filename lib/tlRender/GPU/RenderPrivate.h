@@ -220,6 +220,12 @@ namespace tl
             std::shared_ptr<OCIOData> ocioDataBound;
             // The LUT applied after the display transform.
             std::unique_ptr<OCIOStage> lut;
+            // The same, set aside while the LUT is off, with the options it
+            // was built from: a LUT that is turned off and on again, as
+            // for a drawing without it, is not built again, and neither
+            // are the display shaders that have it.
+            std::unique_ptr<OCIOStage> lutHeld;
+            LUTOptions lutBuiltOptions;
             // What is built for a layer as it comes in -- its files and
             // input conversion -- for the last few options, inputs and
             // files, the most recent first. One that cannot be built is

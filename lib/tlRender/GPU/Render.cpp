@@ -750,16 +750,30 @@ namespace tl
                 return;
 
 #if defined(TLRENDER_OCIO)
-            p.lut.reset();
-
-            // A LUT that cannot be read -- a file since moved, or one a
-            // review names on another machine -- leaves the picture as it is
-            // rather than taking it away: the error is logged and the display
-            // draws without the LUT. The LUT is built apart and kept only
-            // once it is whole, so a failure partway leaves nothing half
-            // made behind.
-            if (isDisplayLUT(p.lutOptions))
+            if (!isDisplayLUT(p.lutOptions))
             {
+                // Set aside rather than thrown away: see lutHeld.
+                if (p.lut)
+                {
+                    p.lutHeld = std::move(p.lut);
+                }
+            }
+            else if (p.lutHeld && p.lutOptions == p.lutBuiltOptions)
+            {
+                p.lut = std::move(p.lutHeld);
+            }
+            else
+            {
+                p.lut.reset();
+                p.lutHeld.reset();
+                p.lutBuiltOptions = p.lutOptions;
+
+                // A LUT that cannot be read -- a file since moved, or one a
+                // review names on another machine -- leaves the picture as it is
+                // rather than taking it away: the error is logged and the display
+                // draws without the LUT. The LUT is built apart and kept only
+                // once it is whole, so a failure partway leaves nothing half
+                // made behind.
                 try
                 {
                     auto lut = std::make_unique<OCIOStage>();
@@ -781,10 +795,10 @@ namespace tl
                             ftk::LogType::Error);
                     }
                 }
+                // The display shaders that have a LUT have another one.
+                _displayShadersReset();
             }
 #endif // TLRENDER_OCIO
-
-            _displayShadersReset();
         }
 
         void Render::setLook(const std::vector<LookItem>& value)
@@ -958,7 +972,10 @@ namespace tl
                 }
             }
             p.ocioDataBound = ocioData;
-            const std::string name = "display:" + p.ocio.getKey() + '\n' + input;
+            // And whether there is a LUT after it: the shaders with it
+            // and without it are both kept.
+            const std::string name =
+                "display:" + p.ocio.getKey() + '\n' + input + (p.lut ? "\nlut" : "");
 #else // TLRENDER_OCIO
             const std::string name = "display:" + input;
 #endif // TLRENDER_OCIO
