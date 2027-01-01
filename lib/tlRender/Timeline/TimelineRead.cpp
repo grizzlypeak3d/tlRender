@@ -330,7 +330,9 @@ namespace tl
         const IOOptions& options,
         std::string* path,
         std::shared_ptr<IVideoRead>* readOut,
-        OTIO_NS::RationalTime* mediaTimeOut)
+        OTIO_NS::RationalTime* mediaTimeOut,
+        uint64_t requestId,
+        bool skippable)
     {
         FTK_P();
         std::future<VideoData> out;
@@ -389,7 +391,9 @@ namespace tl
                     {
                         return seq->readVideo(mediaTime, optionsMerged);
                     },
-                    time + p.timeRange.start_time()) :
+                    time + p.timeRange.start_time(),
+                    requestId,
+                    skippable) :
                 read->readVideo(mediaTime, optionsMerged);
         }
         return out;
