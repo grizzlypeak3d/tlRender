@@ -7,6 +7,7 @@ set(HEADERS
     HDR.h
     HDRInline.h
     ICC.h
+    ImageRange.h
     ImageScale.h
     Quantize.h
     Time.h
@@ -21,6 +22,7 @@ set(SOURCE
     Gamut.cpp
     HDR.cpp
     ICC.cpp
+    ImageRange.cpp
     ImageScale.cpp
     Quantize.cpp
     Time.cpp

@@ -1,0 +1,293 @@
+// SPDX-License-Identifier: BSD-3-Clause
+// Copyright Contributors to the tlRender project.
+
+#include <tlRender/CoreTest/ImageRangeTest.h>
+
+#include <tlRender/Core/ImageRange.h>
+
+#include <ftk/Core/Assert.h>
+#include <ftk/Core/Format.h>
+
+#include <chrono>
+#include <cmath>
+#include <cstring>
+#include <limits>
+
+namespace tl
+{
+    namespace core_tests
+    {
+        ImageRangeTest::ImageRangeTest(const std::shared_ptr<ftk::Context>& context) :
+            ITest(context, "core_tests::ImageRangeTest")
+        {}
+
+        std::shared_ptr<ImageRangeTest> ImageRangeTest::create(const std::shared_ptr<ftk::Context>& context)
+        {
+            return std::shared_ptr<ImageRangeTest>(new ImageRangeTest(context));
+        }
+
+        void ImageRangeTest::run()
+        {
+            _types();
+            _notFinite();
+            _cache();
+            _large();
+        }
+
+        namespace
+        {
+            // A half float from a float that a half holds exactly.
+            uint16_t toHalf(float value)
+            {
+                uint32_t bits = 0;
+                std::memcpy(&bits, &value, 4);
+                const uint16_t sign = static_cast<uint16_t>((bits >> 16) & 0x8000);
+                const int exponent = static_cast<int>((bits >> 23) & 0xFF) - 127 + 15;
+                const uint32_t mantissa = bits & 0x7FFFFF;
+                if (0.F == value)
+                {
+                    return sign;
+                }
+                return sign | static_cast<uint16_t>(exponent << 10) | static_cast<uint16_t>(mantissa >> 13);
+            }
+
+            bool close(float a, float b)
+            {
+                return std::fabs(a - b) < .0001F;
+            }
+        }
+
+        void ImageRangeTest::_types()
+        {
+            // The least and the greatest of the color, in each type and
+            // channel count, with a row alignment that pads the rows. The
+            // alpha is past both and is left out.
+            const float low = .25F;
+            const float high = .75F;
+            for (const auto type :
+                {
+                    ftk::ImageType::L_U8, ftk::ImageType::LA_U8,
+                    ftk::ImageType::RGB_U8, ftk::ImageType::RGBA_U8,
+                    ftk::ImageType::L_U16, ftk::ImageType::LA_U16,
+                    ftk::ImageType::RGB_U16, ftk::ImageType::RGBA_U16,
+                    ftk::ImageType::L_U32, ftk::ImageType::LA_U32,
+                    ftk::ImageType::RGB_U32, ftk::ImageType::RGBA_U32,
+                    ftk::ImageType::L_F16, ftk::ImageType::LA_F16,
+                    ftk::ImageType::RGB_F16, ftk::ImageType::RGBA_F16,
+                    ftk::ImageType::L_F32, ftk::ImageType::LA_F32,
+                    ftk::ImageType::RGB_F32, ftk::ImageType::RGBA_F32
+                })
+            {
+                ftk::ImageInfo info(5, 3, type);
+                info.layout.alignment = 4;
+                auto image = ftk::Image::create(info);
+                image->zero();
+                const int channels = ftk::getChannelCount(type);
+                const int colors = (2 == channels || 4 == channels) ? channels - 1 : channels;
+                const int depth = ftk::getBitDepth(type);
+                const bool isFloat =
+                    ftk::ImageType::L_F16 == type || ftk::ImageType::LA_F16 == type ||
+                    ftk::ImageType::RGB_F16 == type || ftk::ImageType::RGBA_F16 == type ||
+                    ftk::ImageType::L_F32 == type || ftk::ImageType::LA_F32 == type ||
+                    ftk::ImageType::RGB_F32 == type || ftk::ImageType::RGBA_F32 == type;
+                const size_t stride = info.getByteCount() / info.size.h;
+                const auto set = [&](int x, int y, int c, float value)
+                {
+                    uint8_t* p = image->getData() + y * stride + (x * channels + c) * (depth / 8);
+                    if (isFloat && 16 == depth)
+                    {
+                        const uint16_t v = toHalf(value);
+                        std::memcpy(p, &v, 2);
+                    }
+                    else if (isFloat)
+                    {
+                        std::memcpy(p, &value, 4);
+                    }
+                    else if (8 == depth)
+                    {
+                        *p = static_cast<uint8_t>(std::lround(value * 255.F));
+                    }
+                    else if (16 == depth)
+                    {
+                        const uint16_t v = static_cast<uint16_t>(std::lround(value * 65535.F));
+                        std::memcpy(p, &v, 2);
+                    }
+                    else
+                    {
+                        const uint32_t v = static_cast<uint32_t>(value * 4294967295.0);
+                        std::memcpy(p, &v, 4);
+                    }
+                };
+                for (int y = 0; y < info.size.h; ++y)
+                {
+                    for (int x = 0; x < info.size.w; ++x)
+                    {
+                        for (int c = 0; c < channels; ++c)
+                        {
+                            set(x, y, c, c < colors ? .5F : 1.F);
+                        }
+                    }
+                }
+                // In the last channel of the color and the last row, which
+                // a row or a channel miscounted would miss.
+                set(4, 2, colors - 1, low);
+                set(0, 2, 0, high);
+                if (colors < channels)
+                {
+                    set(1, 1, channels - 1, 0.F);
+                }
+                const auto range = getImageRange(image);
+                FTK_CHECK(range.has_value());
+                if (range.has_value())
+                {
+                    _print(ftk::Format("{0}: {1} - {2}").arg(type).arg(range->min).arg(range->max));
+                    const float tolerance = 8 == depth ? .003F : .0001F;
+                    FTK_CHECK(std::fabs(range->min - low) < tolerance);
+                    FTK_CHECK(std::fabs(range->max - high) < tolerance);
+                }
+            }
+
+            // Planes of half floats, and values below zero and above one.
+            {
+                auto image = ftk::Image::create(4, 2, ftk::ImageType::RGB_F16_P);
+                uint16_t* p = reinterpret_cast<uint16_t*>(image->getData());
+                for (size_t i = 0; i < 4 * 2 * 3; ++i)
+                {
+                    p[i] = toHalf(1.F);
+                }
+                p[3] = toHalf(-2.5F);
+                p[4 * 2 * 2 + 7] = toHalf(16.F);
+                const auto range = getImageRange(image);
+                FTK_CHECK(range.has_value());
+                if (range.has_value())
+                {
+                    FTK_CHECK(close(range->min, -2.5F));
+                    FTK_CHECK(close(range->max, 16.F));
+                }
+            }
+
+            // No range for the types it is not found for, or no image.
+            FTK_CHECK(!getImageRange(nullptr).has_value());
+            FTK_CHECK(!getImageRange(ftk::Image::create(4, 4, ftk::ImageType::YUV_420P_U8)).has_value());
+        }
+
+        void ImageRangeTest::_notFinite()
+        {
+            // What is not a finite number is left out, and an image of
+            // nothing else has no range.
+            const float inf = std::numeric_limits<float>::infinity();
+            const float nan = std::numeric_limits<float>::quiet_NaN();
+            {
+                auto image = ftk::Image::create(2, 2, ftk::ImageType::L_F32);
+                float* p = reinterpret_cast<float*>(image->getData());
+                p[0] = inf;
+                p[1] = -inf;
+                p[2] = nan;
+                p[3] = 3.F;
+                const auto range = getImageRange(image);
+                FTK_CHECK(range.has_value());
+                if (range.has_value())
+                {
+                    FTK_CHECK(3.F == range->min);
+                    FTK_CHECK(3.F == range->max);
+                }
+                p[3] = nan;
+                FTK_CHECK(!getImageRange(image).has_value());
+            }
+            {
+                auto image = ftk::Image::create(2, 2, ftk::ImageType::L_F16);
+                uint16_t* p = reinterpret_cast<uint16_t*>(image->getData());
+                p[0] = 0x7C00;
+                p[1] = 0xFC00;
+                p[2] = 0x7E00;
+                p[3] = toHalf(-.5F);
+                const auto range = getImageRange(image);
+                FTK_CHECK(range.has_value());
+                if (range.has_value())
+                {
+                    FTK_CHECK(close(range->min, -.5F));
+                    FTK_CHECK(close(range->max, -.5F));
+                }
+            }
+        }
+
+        void ImageRangeTest::_cache()
+        {
+            // An image asked about again is not read again: its pixels
+            // changed in place give the range it had.
+            ImageRangeCache cache;
+            auto image = ftk::Image::create(2, 1, ftk::ImageType::L_U8);
+            image->getData()[0] = 0;
+            image->getData()[1] = 255;
+            const auto first = cache.get(image);
+            image->getData()[1] = 51;
+            const auto again = cache.get(image);
+            FTK_CHECK(first.has_value() && again.has_value() && *first == *again);
+            // Another image is read for itself.
+            auto other = ftk::Image::create(2, 1, ftk::ImageType::L_U8);
+            other->getData()[0] = 0;
+            other->getData()[1] = 51;
+            const auto range = cache.get(other);
+            FTK_CHECK(range.has_value() && close(range->max, .2F));
+            FTK_CHECK(!cache.get(nullptr).has_value());
+        }
+
+        void ImageRangeTest::_large()
+        {
+            // A 4K picture, which is read on several threads: the time,
+            // and that nothing is missed between them.
+            for (const auto type :
+                {
+                    ftk::ImageType::RGBA_F16,
+                    ftk::ImageType::RGB_F16_P,
+                    ftk::ImageType::RGBA_F32,
+                    ftk::ImageType::RGBA_U32
+                })
+            {
+                auto image = ftk::Image::create(4096, 2160, type);
+                image->zero();
+                const size_t last = image->getByteCount() - (ftk::getBitDepth(type) / 8) * 2;
+                const size_t middle = (image->getByteCount() / 16) * 8;
+                if (ftk::ImageType::RGBA_F32 == type)
+                {
+                    const float a = 7.F;
+                    const float b = -3.F;
+                    std::memcpy(image->getData() + last, &a, 4);
+                    std::memcpy(image->getData() + middle, &b, 4);
+                }
+                else if (ftk::ImageType::RGBA_U32 == type)
+                {
+                    const uint32_t a = 0x80000000;
+                    std::memcpy(image->getData() + last, &a, 4);
+                }
+                else
+                {
+                    const uint16_t a = toHalf(7.F);
+                    const uint16_t b = toHalf(-3.F);
+                    std::memcpy(image->getData() + last, &a, 2);
+                    std::memcpy(image->getData() + middle, &b, 2);
+                }
+                const auto t0 = std::chrono::steady_clock::now();
+                const auto range = getImageRange(image);
+                const double ms = std::chrono::duration<double, std::milli>(
+                    std::chrono::steady_clock::now() - t0).count();
+                FTK_CHECK(range.has_value());
+                if (range.has_value())
+                {
+                    _print(ftk::Format("4096x2160 {0}: {1} - {2}, {3} ms").
+                        arg(type).arg(range->min).arg(range->max).arg(ms));
+                    if (ftk::ImageType::RGBA_U32 == type)
+                    {
+                        FTK_CHECK(0.F == range->min);
+                        FTK_CHECK(close(range->max, .5F));
+                    }
+                    else
+                    {
+                        FTK_CHECK(close(range->min, -3.F));
+                        FTK_CHECK(close(range->max, 7.F));
+                    }
+                }
+            }
+        }
+    }
+}
