@@ -48,6 +48,7 @@
 #include <tlRender/CoreTest/GamutTest.h>
 #include <tlRender/CoreTest/HDRTest.h>
 #include <tlRender/CoreTest/ICCTest.h>
+#include <tlRender/CoreTest/ImageScaleTest.h>
 #include <tlRender/CoreTest/TimeTest.h>
 #include <tlRender/CoreTest/QuantizeTest.h>
 #include <tlRender/CoreTest/URLTest.h>
@@ -134,6 +135,7 @@ namespace tl
             p.tests.push_back(core_tests::GamutTest::create(context));
             p.tests.push_back(core_tests::HDRTest::create(context));
             p.tests.push_back(core_tests::ICCTest::create(context));
+            p.tests.push_back(core_tests::ImageScaleTest::create(context));
             p.tests.push_back(core_tests::QuantizeTest::create(context));
             p.tests.push_back(core_tests::TimeTest::create(context));
             p.tests.push_back(core_tests::URLTest::create(context));

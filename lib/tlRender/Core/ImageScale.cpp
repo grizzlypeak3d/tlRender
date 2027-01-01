@@ -107,27 +107,40 @@ namespace tl
 
         //! An image type swscale will take as input, for one it will not.
         //!
-        //! Only RGBA_F32 needs this. Of everything mapped above it is the
-        //! single type swscale has no input support for -- packed RGBA float
-        //! is missing from its table, while RGB_F32 and RGBA_F16 beside it
-        //! are there. Still missing upstream as of FFmpeg 9.1 and its
-        //! master, so this is not waiting on a release.
+        //! RGBA_F32 is the single type mapped above that swscale has no
+        //! input support for -- packed RGBA float is missing from its
+        //! table, while RGB_F32 and RGBA_F16 beside it are there. Still
+        //! missing upstream as of FFmpeg 9.1 and its master, so this is
+        //! not waiting on a release.
         //!
         //! Half rather than sixteen bit integer: these are high dynamic range
         //! images, and integer would clamp everything above one before the
         //! image was scaled. Half cannot hold what is past its own range
         //! either, but that is far enough out to be beyond what a thumbnail
         //! says anything about.
+        //!
+        //! The 32-bit integer types, which FFmpeg has no format for at
+        //! all, go in as 16-bit: the high half of each sample.
         ftk::ImageType getScaleInputType(ftk::ImageType value)
         {
-            return ftk::ImageType::RGBA_F32 == value ?
-                ftk::ImageType::RGBA_F16 :
-                value;
+            ftk::ImageType out = value;
+            switch (value)
+            {
+            case ftk::ImageType::RGBA_F32: out = ftk::ImageType::RGBA_F16; break;
+            case ftk::ImageType::L_U32: out = ftk::ImageType::L_U16; break;
+            case ftk::ImageType::LA_U32: out = ftk::ImageType::LA_U16; break;
+            case ftk::ImageType::RGB_U32: out = ftk::ImageType::RGB_U16; break;
+            case ftk::ImageType::RGBA_U32: out = ftk::ImageType::RGBA_U16; break;
+            default: break;
+            }
+            return out;
         }
 
-        //! Narrow float samples to half. The images are the same size and
-        //! channel count; only the depth differs.
-        void toHalf(
+        //! Narrow an image to the type swscale takes in its place: float
+        //! samples to half, and 32-bit integer samples to 16-bit. The
+        //! images are the same size and channel count; only the depth
+        //! differs.
+        void toScaleInput(
             const std::shared_ptr<ftk::Image>& in,
             const std::shared_ptr<ftk::Image>& out)
         {
@@ -135,11 +148,23 @@ namespace tl
             const size_t count =
                 static_cast<size_t>(info.size.w) * info.size.h *
                 ftk::getChannelCount(info.type);
-            const float* p = reinterpret_cast<const float*>(in->getData());
-            half* q = reinterpret_cast<half*>(out->getData());
-            for (size_t i = 0; i < count; ++i)
+            if (ftk::ImageType::RGBA_F32 == info.type)
             {
-                q[i] = p[i];
+                const float* p = reinterpret_cast<const float*>(in->getData());
+                half* q = reinterpret_cast<half*>(out->getData());
+                for (size_t i = 0; i < count; ++i)
+                {
+                    q[i] = p[i];
+                }
+            }
+            else
+            {
+                const uint32_t* p = reinterpret_cast<const uint32_t*>(in->getData());
+                uint16_t* q = reinterpret_cast<uint16_t*>(out->getData());
+                for (size_t i = 0; i < count; ++i)
+                {
+                    q[i] = static_cast<uint16_t>(p[i] >> 16);
+                }
             }
         }
 
@@ -301,17 +326,31 @@ namespace tl
                 p.stagingInfo = p.inputInfo;
                 p.stagingInfo.type = inputType;
             }
-            p.swsContext = sws_getContext(
-                p.inputInfo.size.w,
-                p.inputInfo.size.h,
-                fromImageInfo(inputType, inputType == p.inputInfo.type ? p.inputInfo.depth : 0),
-                p.outputInfo.size.w,
-                p.outputInfo.size.h,
-                fromImageInfo(p.outputInfo.type, p.outputInfo.depth),
-                SWS_AREA,
-                nullptr,
-                nullptr,
-                nullptr);
+            const AVPixelFormat inputFormat = fromImageInfo(
+                inputType,
+                inputType == p.inputInfo.type ? p.inputInfo.depth : 0);
+            const AVPixelFormat outputFormat = fromImageInfo(
+                p.outputInfo.type,
+                p.outputInfo.depth);
+            // Asked first: given a type it has no format for, or a format
+            // it does not convert, swscale does not fail, it aborts.
+            if (AV_PIX_FMT_NONE != inputFormat &&
+                AV_PIX_FMT_NONE != outputFormat &&
+                sws_isSupportedInput(inputFormat) &&
+                sws_isSupportedOutput(outputFormat))
+            {
+                p.swsContext = sws_getContext(
+                    p.inputInfo.size.w,
+                    p.inputInfo.size.h,
+                    inputFormat,
+                    p.outputInfo.size.w,
+                    p.outputInfo.size.h,
+                    outputFormat,
+                    SWS_AREA,
+                    nullptr,
+                    nullptr,
+                    nullptr);
+            }
             if (p.swsContext)
             {
                 const auto swsColorspace = [](ftk::YUVCoefficients value)
@@ -398,7 +437,7 @@ namespace tl
                 {
                     p.staging = ftk::Image::create(p.stagingInfo);
                 }
-                toHalf(value, p.staging);
+                toScaleInput(value, p.staging);
                 input = p.staging;
             }
             out = ftk::Image::create(p.outputInfo);

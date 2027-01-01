@@ -3,6 +3,7 @@ set(HEADERS
     GamutTest.h
     HDRTest.h
     ICCTest.h
+    ImageScaleTest.h
     QuantizeTest.h
     TimeTest.h
     URLTest.h)
@@ -12,6 +13,7 @@ set(SOURCE
     GamutTest.cpp
     HDRTest.cpp
     ICCTest.cpp
+    ImageScaleTest.cpp
     QuantizeTest.cpp
     TimeTest.cpp
     URLTest.cpp)
