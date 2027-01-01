@@ -936,16 +936,25 @@ namespace tl
         void Viewport::pick(const ftk::V2I& imagePos)
         {
             FTK_P();
-            // Image pixel -> widget-local position, inverting the pick math
-            // used by the mouse handlers (image = (widget - viewPos) / zoom).
-            // Then sample exactly as a pick mouse action would. The incoming
-            // position is a source pixel, so it goes through the canvas
-            // first.
+            // The incoming position is a source pixel, so it goes through
+            // the canvas first.
+            pickRender(_fromSourcePixel(imagePos));
+            // The pixel asked for rather than the one that comes back from
+            // converting it to a position and then converting it again,
+            // which is a pixel out at some zooms.
+            p.pick->setIfChanged(imagePos);
+        }
+
+        void Viewport::pickRender(const ftk::V2I& renderPos)
+        {
+            FTK_P();
+            // Render position -> widget-local position, inverting the pick
+            // math used by the mouse handlers (render = (widget - viewPos)
+            // / zoom), then sampled exactly as a pick mouse action would.
             // The middle of where the pixel is drawn rather than its
             // corner: zoomed in with a filter the corner is part way to the
             // pixels beside it, and the corner of one pixel can come back
             // as the pixel before it.
-            const ftk::V2I renderPos = _fromSourcePixel(imagePos);
             const ftk::V2I a = fromRenderPos(renderPos);
             const ftk::V2I b = fromRenderPos(ftk::V2I(renderPos.x + 1, renderPos.y + 1));
             const ftk::V2I pos(a.x + (b.x - a.x) / 2, a.y + (b.y - a.y) / 2);
@@ -953,10 +962,6 @@ namespace tl
             p.picked = true;
             p.sampleRenderPos = renderPos;
             _sampleUpdate();
-            // The pixel asked for rather than the one that comes back from
-            // converting it to a position and then converting it again,
-            // which is a pixel out at some zooms.
-            p.pick->setIfChanged(imagePos);
         }
 
         bool Viewport::_getSourceBox(ftk::Box2I& box, ftk::Size2I& size) const
@@ -1153,7 +1158,7 @@ namespace tl
             std::optional<ftk::Color4F> color;
             if (pixel.has_value())
             {
-                const auto block = _getSampleBlock();
+                const auto block = getSampleBlock();
                 bool drawn = false;
                 if (block.has_value() && p.sampleBlock == block)
                 {
@@ -1209,7 +1214,7 @@ namespace tl
             }
         }
 
-        std::optional<ftk::Box2I> Viewport::_getSampleBlock() const
+        std::optional<ftk::Box2I> Viewport::getSampleBlock() const
         {
             FTK_P();
             std::optional<ftk::Box2I> out;
@@ -1258,6 +1263,11 @@ namespace tl
         void Viewport::setPickBinding(ftk::MouseButton button, ftk::KeyModifier modifier)
         {
             _p->pickBinding = std::make_pair(button, modifier);
+        }
+
+        std::pair<ftk::MouseButton, ftk::KeyModifier> Viewport::getPickBinding() const
+        {
+            return _p->pickBinding;
         }
 
         void Viewport::setWheelZoomBinding(ftk::KeyModifier value)
@@ -1718,7 +1728,7 @@ namespace tl
                     // with everything the picture is drawn with: what the
                     // view shows of them depends on its zoom and filters,
                     // and below one to one it does not show them all.
-                    if (const auto block = _getSampleBlock())
+                    if (const auto block = getSampleBlock())
                     {
                         const ftk::Size2I sampleSize = block->size();
                         if (ftk::gl::doCreate(
@@ -2070,7 +2080,7 @@ namespace tl
                     }
 
                     // The pixels the color sample is of, as with OpenGL.
-                    if (const auto block = _getSampleBlock())
+                    if (const auto block = getSampleBlock())
                     {
                         const ftk::Size2I sampleSize = block->size();
                         if (!p.gpuSampleBuffer ||

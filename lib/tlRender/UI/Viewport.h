@@ -356,6 +356,11 @@ namespace tl
             //! marking them. Unset when the position is not over an image.
             TL_UI_API std::optional<ftk::Box2I> getSampleBox() const;
 
+            //! Get the pixels the color sample is the average of, in the
+            //! coordinates of the render, for marking them in another view
+            //! of the same picture. Unset when nothing has been picked.
+            TL_UI_API std::optional<ftk::Box2I> getSampleBlock() const;
+
             //! Observe picking. Unset when the position is not over an
             //! image, where there is no pixel to name.
             TL_UI_API std::shared_ptr<ftk::IObservable<std::optional<ftk::V2I> > > observePick() const;
@@ -375,6 +380,11 @@ namespace tl
             //! Sample the image at the given image pixel, as the pick mouse
             //! action would.
             TL_UI_API void pick(const ftk::V2I& imagePos);
+
+            //! Sample the image at the given position in the render, which
+            //! toRenderPos() gives for a position in any view of the same
+            //! picture, as the pick mouse action would.
+            TL_UI_API void pickRender(const ftk::V2I& renderPos);
 
             //! Get the color a sample is shown as in the window. It is the
             //! sample itself but for a PQ picture drawn with the GPU
@@ -428,6 +438,9 @@ namespace tl
 
             //! Set the pick binding. Unbound by default.
             TL_UI_API void setPickBinding(ftk::MouseButton, ftk::KeyModifier);
+
+            //! Get the pick binding.
+            TL_UI_API std::pair<ftk::MouseButton, ftk::KeyModifier> getPickBinding() const;
 
             //! Set the modifier the mouse wheel zooms with.
             TL_UI_API void setWheelZoomBinding(ftk::KeyModifier);
@@ -490,7 +503,6 @@ namespace tl
             void _videoFrameUpdate(const std::vector<VideoFrame>&);
             void _sampleUpdate();
             void _sampleFollowView();
-            std::optional<ftk::Box2I> _getSampleBlock() const;
             void _scopeRead();
 
             FTK_PRIVATE();

@@ -266,6 +266,12 @@ namespace tl
                     "Sample the image at an image pixel, as the pick mouse "
                     "action would; the result arrives through "
                     "observeColorSample.")
+                .def(
+                    "pickRender",
+                    &Viewport::pickRender,
+                    nb::arg("renderPos"),
+                    "Sample the image at a position in the render, as the "
+                    "pick mouse action would.")
                 .def_prop_rw(
                     "inputEnabled",
                     &Viewport::isInputEnabled,
