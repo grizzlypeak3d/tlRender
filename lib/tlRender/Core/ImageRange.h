@@ -10,6 +10,7 @@
 #include <array>
 #include <list>
 #include <optional>
+#include <vector>
 
 namespace tl
 {
@@ -41,6 +42,28 @@ namespace tl
     //! All are unset for an image whose pixels are not in memory, and for
     //! the YUV and packed types.
     TL_CORE_API ImageRanges getImageRanges(const std::shared_ptr<ftk::Image>&);
+
+    //! How many of an image's pixels have each value: a count for each of
+    //! so many equal steps across a range, for each of red, green and blue.
+    struct TL_CORE_API_TYPE ImageHistogram
+    {
+        //! The range the steps are across.
+        ImageRange range;
+        //! The counts for red, green and blue. Empty when there is nothing
+        //! to count.
+        std::array<std::vector<uint32_t>, 3> channels;
+
+        bool operator == (const ImageHistogram&) const = default;
+    };
+
+    //! Get the histogram of an RGBA_F32 image, in so many steps across the
+    //! range given. Values outside the range are counted at its ends, and
+    //! what is not a finite number is left out. Nothing is counted for an
+    //! image of another type, a range with no width, or no steps.
+    TL_CORE_API ImageHistogram getImageHistogram(
+        const std::shared_ptr<ftk::Image>&,
+        const ImageRange&,
+        size_t steps = 256);
 
     //! The ranges of the images last asked about, so that an image drawn
     //! more than once is read once.

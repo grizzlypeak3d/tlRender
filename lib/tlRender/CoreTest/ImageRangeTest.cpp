@@ -13,6 +13,7 @@
 #include <cmath>
 #include <cstring>
 #include <limits>
+#include <vector>
 
 namespace tl
 {
@@ -32,6 +33,7 @@ namespace tl
             _types();
             _notFinite();
             _cache();
+            _histogram();
             _large();
         }
 
@@ -257,6 +259,39 @@ namespace tl
             const auto range = cache.get(other).channels[0];
             FTK_CHECK(range.has_value() && close(range->max, .2F));
             FTK_CHECK(ImageRanges() == cache.get(nullptr));
+        }
+
+        void ImageRangeTest::_histogram()
+        {
+            // Each channel counted in the step its value is in, what is
+            // outside the range at the ends, and what is not finite left
+            // out. Four pixels: red is 0, 1, 2 and 3 across a range of 0
+            // to 4 in four steps, one in each; green is below, inside,
+            // above and not a number; blue is all in one.
+            auto image = ftk::Image::create(4, 1, ftk::ImageType::RGBA_F32);
+            float* p = reinterpret_cast<float*>(image->getData());
+            const float green[4] = { -5.F, 1.5F, 100.F, std::numeric_limits<float>::quiet_NaN() };
+            for (int i = 0; i < 4; ++i)
+            {
+                p[i * 4 + 0] = static_cast<float>(i);
+                p[i * 4 + 1] = green[i];
+                p[i * 4 + 2] = 2.5F;
+                p[i * 4 + 3] = 1.F;
+            }
+            const ImageRange range{ 0.F, 4.F };
+            const auto histogram = getImageHistogram(image, range, 4);
+            FTK_CHECK(range == histogram.range);
+            FTK_CHECK((std::vector<uint32_t>{ 1, 1, 1, 1 }) == histogram.channels[0]);
+            FTK_CHECK((std::vector<uint32_t>{ 1, 1, 0, 1 }) == histogram.channels[1]);
+            FTK_CHECK((std::vector<uint32_t>{ 0, 0, 4, 0 }) == histogram.channels[2]);
+
+            // Nothing for a range with no width, no steps, or an image of
+            // another type.
+            FTK_CHECK(getImageHistogram(image, ImageRange{ 1.F, 1.F }, 4).channels[0].empty());
+            FTK_CHECK(getImageHistogram(image, range, 0).channels[0].empty());
+            FTK_CHECK(getImageHistogram(
+                ftk::Image::create(4, 1, ftk::ImageType::RGBA_U8), range, 4).channels[0].empty());
+            FTK_CHECK(getImageHistogram(nullptr, range, 4).channels[0].empty());
         }
 
         void ImageRangeTest::_large()

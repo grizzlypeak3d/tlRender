@@ -332,6 +332,55 @@ namespace tl
         return out;
     }
 
+    ImageHistogram getImageHistogram(
+        const std::shared_ptr<ftk::Image>& value,
+        const ImageRange& range,
+        size_t steps)
+    {
+        ImageHistogram out;
+        out.range = range;
+        const float width = range.max - range.min;
+        if (!value ||
+            !value->isValid() ||
+            !value->getData() ||
+            ftk::ImageType::RGBA_F32 != value->getType() ||
+            value->getInfo().layout.endian != ftk::getEndian() ||
+            0 == steps ||
+            !(width > 0.F) ||
+            !std::isfinite(width))
+        {
+            return out;
+        }
+        for (auto& channel : out.channels)
+        {
+            channel.assign(steps, 0);
+        }
+        const ftk::ImageInfo& info = value->getInfo();
+        const size_t stride = info.getByteCount() / info.size.h;
+        const float scale = static_cast<float>(steps) / width;
+        const int last = static_cast<int>(steps) - 1;
+        for (int y = 0; y < info.size.h; ++y)
+        {
+            const float* p = reinterpret_cast<const float*>(value->getData() + y * stride);
+            for (int x = 0; x < info.size.w; ++x, p += 4)
+            {
+                for (int c = 0; c < 3; ++c)
+                {
+                    const float v = p[c];
+                    if (std::isfinite(v))
+                    {
+                        const int step = std::clamp(
+                            static_cast<int>(std::floor((v - range.min) * scale)),
+                            0,
+                            last);
+                        ++out.channels[c][step];
+                    }
+                }
+            }
+        }
+        return out;
+    }
+
     ImageRanges ImageRangeCache::get(const std::shared_ptr<ftk::Image>& value)
     {
         if (!value)

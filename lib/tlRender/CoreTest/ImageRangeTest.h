@@ -23,6 +23,7 @@ namespace tl
             void _types();
             void _notFinite();
             void _cache();
+            void _histogram();
             void _large();
         };
     }
