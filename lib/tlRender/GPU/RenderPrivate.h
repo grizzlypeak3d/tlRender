@@ -79,8 +79,9 @@ namespace tl
             int32_t negative = 0;
             //! See tl::getLayerNormalize().
             int32_t normalize = 0;
-            float normalizeLow = 0.F;
-            float normalizeScale = 1.F;
+            int32_t pad[2] = { 0, 0 };
+            float normalizeLow[4] = { 0.F, 0.F, 0.F, 0.F };
+            float normalizeScale[4] = { 1.F, 1.F, 1.F, 1.F };
         };
 
         struct DisplayUniforms

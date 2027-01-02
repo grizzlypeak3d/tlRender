@@ -8,6 +8,7 @@
 #include <ftk/Core/Assert.h>
 #include <ftk/Core/Format.h>
 
+#include <algorithm>
 #include <chrono>
 #include <cmath>
 #include <cstring>
@@ -59,11 +60,13 @@ namespace tl
 
         void ImageRangeTest::_types()
         {
-            // The least and the greatest of the color, in each type and
-            // channel count, with a row alignment that pads the rows. The
-            // alpha is past both and is left out.
-            const float low = .25F;
+            // The least and the greatest of each channel, in each type and
+            // channel count, with a row alignment that pads the rows. Each
+            // channel has a range of its own: channel c runs from a
+            // quarter, less a little for each channel before it, to three
+            // quarters.
             const float high = .75F;
+            const auto low = [](int c) { return .25F - c * .05F; };
             for (const auto type :
                 {
                     ftk::ImageType::L_U8, ftk::ImageType::LA_U8,
@@ -83,7 +86,6 @@ namespace tl
                 auto image = ftk::Image::create(info);
                 image->zero();
                 const int channels = ftk::getChannelCount(type);
-                const int colors = (2 == channels || 4 == channels) ? channels - 1 : channels;
                 const int depth = ftk::getBitDepth(type);
                 const bool isFloat =
                     ftk::ImageType::L_F16 == type || ftk::ImageType::LA_F16 == type ||
@@ -124,26 +126,46 @@ namespace tl
                     {
                         for (int c = 0; c < channels; ++c)
                         {
-                            set(x, y, c, c < colors ? .5F : 1.F);
+                            set(x, y, c, .5F);
                         }
                     }
                 }
-                // In the last channel of the color and the last row, which
-                // a row or a channel miscounted would miss.
-                set(4, 2, colors - 1, low);
-                set(0, 2, 0, high);
-                if (colors < channels)
+                // In the last row and the last pixel, which a row or a
+                // channel miscounted would miss.
+                for (int c = 0; c < channels; ++c)
                 {
-                    set(1, 1, channels - 1, 0.F);
+                    set(4, 2, c, low(c));
+                    set(c % 5, 2 - c % 3, c, high);
                 }
-                const auto range = getImageRange(image);
-                FTK_CHECK(range.has_value());
-                if (range.has_value())
+                const auto ranges = getImageRanges(image);
+                // As they are drawn: one channel is gray, and the last of
+                // two and of four is the alpha.
+                const bool alpha = 2 == channels || 4 == channels;
+                const int colors = alpha ? channels - 1 : channels;
+                const float tolerance = 8 == depth ? .003F : .0001F;
+                for (int c = 0; c < 3; ++c)
                 {
-                    _print(ftk::Format("{0}: {1} - {2}").arg(type).arg(range->min).arg(range->max));
-                    const float tolerance = 8 == depth ? .003F : .0001F;
-                    FTK_CHECK(std::fabs(range->min - low) < tolerance);
-                    FTK_CHECK(std::fabs(range->max - high) < tolerance);
+                    const int source = 1 == colors ? 0 : c;
+                    const auto& range = ranges.channels[c];
+                    FTK_CHECK(range.has_value());
+                    if (range.has_value())
+                    {
+                        FTK_CHECK(std::fabs(range->min - low(source)) < tolerance);
+                        FTK_CHECK(std::fabs(range->max - high) < tolerance);
+                    }
+                }
+                FTK_CHECK(alpha == ranges.channels[3].has_value());
+                if (alpha && ranges.channels[3].has_value())
+                {
+                    FTK_CHECK(std::fabs(ranges.channels[3]->min - low(channels - 1)) < tolerance);
+                    FTK_CHECK(std::fabs(ranges.channels[3]->max - high) < tolerance);
+                }
+                if (ranges.channels[0].has_value())
+                {
+                    _print(ftk::Format("{0}: {1} - {2}").
+                        arg(type).
+                        arg(ranges.channels[0]->min).
+                        arg(ranges.channels[0]->max));
                 }
             }
 
@@ -157,18 +179,23 @@ namespace tl
                 }
                 p[3] = toHalf(-2.5F);
                 p[4 * 2 * 2 + 7] = toHalf(16.F);
-                const auto range = getImageRange(image);
-                FTK_CHECK(range.has_value());
-                if (range.has_value())
+                const auto ranges = getImageRanges(image);
+                const auto& red = ranges.channels[0];
+                const auto& green = ranges.channels[1];
+                const auto& blue = ranges.channels[2];
+                FTK_CHECK(red.has_value() && green.has_value() && blue.has_value());
+                FTK_CHECK(!ranges.channels[3].has_value());
+                if (red.has_value() && green.has_value() && blue.has_value())
                 {
-                    FTK_CHECK(close(range->min, -2.5F));
-                    FTK_CHECK(close(range->max, 16.F));
+                    FTK_CHECK(close(red->min, -2.5F) && close(red->max, 1.F));
+                    FTK_CHECK(close(green->min, 1.F) && close(green->max, 1.F));
+                    FTK_CHECK(close(blue->min, 1.F) && close(blue->max, 16.F));
                 }
             }
 
-            // No range for the types it is not found for, or no image.
-            FTK_CHECK(!getImageRange(nullptr).has_value());
-            FTK_CHECK(!getImageRange(ftk::Image::create(4, 4, ftk::ImageType::YUV_420P_U8)).has_value());
+            // No ranges for the types they are not found for, or no image.
+            FTK_CHECK(ImageRanges() == getImageRanges(nullptr));
+            FTK_CHECK(ImageRanges() == getImageRanges(ftk::Image::create(4, 4, ftk::ImageType::YUV_420P_U8)));
         }
 
         void ImageRangeTest::_notFinite()
@@ -184,7 +211,7 @@ namespace tl
                 p[1] = -inf;
                 p[2] = nan;
                 p[3] = 3.F;
-                const auto range = getImageRange(image);
+                const auto range = getImageRanges(image).channels[0];
                 FTK_CHECK(range.has_value());
                 if (range.has_value())
                 {
@@ -192,7 +219,7 @@ namespace tl
                     FTK_CHECK(3.F == range->max);
                 }
                 p[3] = nan;
-                FTK_CHECK(!getImageRange(image).has_value());
+                FTK_CHECK(ImageRanges() == getImageRanges(image));
             }
             {
                 auto image = ftk::Image::create(2, 2, ftk::ImageType::L_F16);
@@ -201,7 +228,7 @@ namespace tl
                 p[1] = 0xFC00;
                 p[2] = 0x7E00;
                 p[3] = toHalf(-.5F);
-                const auto range = getImageRange(image);
+                const auto range = getImageRanges(image).channels[0];
                 FTK_CHECK(range.has_value());
                 if (range.has_value())
                 {
@@ -222,14 +249,14 @@ namespace tl
             const auto first = cache.get(image);
             image->getData()[1] = 51;
             const auto again = cache.get(image);
-            FTK_CHECK(first.has_value() && again.has_value() && *first == *again);
+            FTK_CHECK(first.channels[0].has_value() && first == again);
             // Another image is read for itself.
             auto other = ftk::Image::create(2, 1, ftk::ImageType::L_U8);
             other->getData()[0] = 0;
             other->getData()[1] = 51;
-            const auto range = cache.get(other);
+            const auto range = cache.get(other).channels[0];
             FTK_CHECK(range.has_value() && close(range->max, .2F));
-            FTK_CHECK(!cache.get(nullptr).has_value());
+            FTK_CHECK(ImageRanges() == cache.get(nullptr));
         }
 
         void ImageRangeTest::_large()
@@ -268,24 +295,32 @@ namespace tl
                     std::memcpy(image->getData() + middle, &b, 2);
                 }
                 const auto t0 = std::chrono::steady_clock::now();
-                const auto range = getImageRange(image);
+                const auto ranges = getImageRanges(image);
                 const double ms = std::chrono::duration<double, std::milli>(
                     std::chrono::steady_clock::now() - t0).count();
-                FTK_CHECK(range.has_value());
-                if (range.has_value())
+                // The least and the greatest of any channel, whichever
+                // the samples set above fell in.
+                float min = std::numeric_limits<float>::max();
+                float max = std::numeric_limits<float>::lowest();
+                for (const auto& range : ranges.channels)
                 {
-                    _print(ftk::Format("4096x2160 {0}: {1} - {2}, {3} ms").
-                        arg(type).arg(range->min).arg(range->max).arg(ms));
-                    if (ftk::ImageType::RGBA_U32 == type)
+                    if (range.has_value())
                     {
-                        FTK_CHECK(0.F == range->min);
-                        FTK_CHECK(close(range->max, .5F));
+                        min = std::min(min, range->min);
+                        max = std::max(max, range->max);
                     }
-                    else
-                    {
-                        FTK_CHECK(close(range->min, -3.F));
-                        FTK_CHECK(close(range->max, 7.F));
-                    }
+                }
+                _print(ftk::Format("4096x2160 {0}: {1} - {2}, {3} ms").
+                    arg(type).arg(min).arg(max).arg(ms));
+                if (ftk::ImageType::RGBA_U32 == type)
+                {
+                    FTK_CHECK(0.F == min);
+                    FTK_CHECK(close(max, .5F));
+                }
+                else
+                {
+                    FTK_CHECK(close(min, -3.F));
+                    FTK_CHECK(close(max, 7.F));
                 }
             }
         }

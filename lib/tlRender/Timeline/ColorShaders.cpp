@@ -278,9 +278,12 @@ namespace tl
             "    if (" + uniforms + "normalize != 0)\n"
             "    {\n"
             "        outColor.rgb =\n"
-            "            (outColor.rgb - " + uniforms + "normalizeLow *\n"
+            "            (outColor.rgb - " + uniforms + "normalizeLow.rgb *\n"
             "            (2 == " + uniforms + "normalize ? outColor.a : 1.0)) *\n"
-            "            " + uniforms + "normalizeScale;\n"
+            "            " + uniforms + "normalizeScale.rgb;\n"
+            "        outColor.a =\n"
+            "            (outColor.a - " + uniforms + "normalizeLow.a) *\n"
+            "            " + uniforms + "normalizeScale.a;\n"
             "    }\n"
             "    if (" + uniforms + "negative != 0)\n"
             "    {\n"
@@ -296,18 +299,29 @@ namespace tl
 
     LayerNormalize getLayerNormalize(
         bool normalize,
-        const std::optional<ImageRange>& range,
+        const ImageRanges& ranges,
         ftk::AlphaBlend alphaBlend)
     {
         LayerNormalize out;
-        if (normalize && range.has_value())
+        if (normalize)
         {
-            const float width = range->max - range->min;
-            if (width > 0.F && std::isfinite(width))
+            bool any = false;
+            for (size_t c = 0; c < ranges.channels.size(); ++c)
+            {
+                if (const auto& range = ranges.channels[c])
+                {
+                    const float width = range->max - range->min;
+                    if (width > 0.F && std::isfinite(width))
+                    {
+                        out.low[c] = range->min;
+                        out.scale[c] = 1.F / width;
+                        any = true;
+                    }
+                }
+            }
+            if (any)
             {
                 out.mode = ftk::AlphaBlend::Premultiplied == alphaBlend ? 2 : 1;
-                out.low = range->min;
-                out.scale = 1.F / width;
             }
         }
         return out;

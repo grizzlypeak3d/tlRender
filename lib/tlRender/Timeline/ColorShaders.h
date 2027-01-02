@@ -89,8 +89,8 @@ namespace tl
     //! the normalizing of its range, the negative, and the call given, the
     //! layer's files and input conversion as a statement or empty. The
     //! layer's pixel is in outColor, and is left there. The uniforms are
-    //! int negative, from getLayerNegative(), and int normalize, float
-    //! normalizeLow and float normalizeScale, from getLayerNormalize().
+    //! int negative, from getLayerNegative(), and int normalize and vec4
+    //! normalizeLow and normalizeScale, from getLayerNormalize().
     TL_TIMELINE_API std::string getLayerShaderBody(
         const std::string& uniforms,
         const std::string& call);
@@ -107,18 +107,19 @@ namespace tl
         //! two for one that is multiplied by the alpha, where what is
         //! taken from it is too: what is transparent stays so.
         int   mode  = 0;
-        //! What is taken from the color: the least of the image's values.
-        float low   = 0.F;
-        //! What the color is then multiplied by: one over the width of
-        //! the image's range.
-        float scale = 1.F;
+        //! What is taken from each channel: the least of its values.
+        ftk::V4F low   = ftk::V4F(0.F, 0.F, 0.F, 0.F);
+        //! What each channel is then multiplied by: one over the width of
+        //! its range.
+        ftk::V4F scale = ftk::V4F(1.F, 1.F, 1.F, 1.F);
     };
 
-    //! Get a layer's normalize uniforms from the range of its image. None
-    //! without a range, or with one that has no width.
+    //! Get a layer's normalize uniforms from the ranges of its image's
+    //! channels. A channel is left as it is without a range, or with one
+    //! that has no width, and there is none when all are.
     TL_TIMELINE_API LayerNormalize getLayerNormalize(
         bool,
-        const std::optional<ImageRange>&,
+        const ImageRanges&,
         ftk::AlphaBlend);
 
     //! What the display shader's body reads, in its language.

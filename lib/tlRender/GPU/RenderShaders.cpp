@@ -121,8 +121,8 @@ namespace tl
                     "{\n"
                     "    int negative;\n"
                     "    int normalize;\n"
-                    "    float normalizeLow;\n"
-                    "    float normalizeScale;\n"
+                    "    float4 normalizeLow;\n"
+                    "    float4 normalizeScale;\n"
                     "};\n"
                     "\n" +
                     layer.mslDef + "\n" +
@@ -365,8 +365,8 @@ namespace tl
                     "{\n"
                     "    int negative;\n"
                     "    int normalize;\n"
-                    "    float normalizeLow;\n"
-                    "    float normalizeScale;\n"
+                    "    vec4 normalizeLow;\n"
+                    "    vec4 normalizeScale;\n"
                     "} u;\n"
                     "\n" +
                     layer.glslDef + "\n" +

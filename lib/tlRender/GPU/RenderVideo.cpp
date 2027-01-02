@@ -444,11 +444,14 @@ namespace tl
                 uniforms.negative = getLayerNegative(negative, imageOptions.alphaBlend);
                 const LayerNormalize layerNormalize = getLayerNormalize(
                     normalize,
-                    normalize ? p.ranges.get(image) : std::nullopt,
+                    normalize ? p.ranges.get(image) : ImageRanges(),
                     imageOptions.alphaBlend);
                 uniforms.normalize = layerNormalize.mode;
-                uniforms.normalizeLow = layerNormalize.low;
-                uniforms.normalizeScale = layerNormalize.scale;
+                for (int c = 0; c < 4; ++c)
+                {
+                    uniforms.normalizeLow[c] = layerNormalize.low[c];
+                    uniforms.normalizeScale[c] = layerNormalize.scale[c];
+                }
                 p.baseRender->drawShader(
                     shader,
                     copyBlend,

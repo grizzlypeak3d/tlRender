@@ -719,7 +719,7 @@ namespace tl
                         getLayerNegative(negative, imageOptions.alphaBlend),
                         getLayerNormalize(
                             normalize,
-                            normalize ? p.ranges.get(image) : std::nullopt,
+                            normalize ? p.ranges.get(image) : ImageRanges(),
                             imageOptions.alphaBlend));
                 }
                 if (shader)
