@@ -7,8 +7,6 @@
 
 #include <tlRender/Timeline/RenderPrivate.h>
 
-#include <tlRender/Core/ImageRange.h>
-
 #include <ftk/GPU/OffscreenBuffer.h>
 #include <ftk/GPU/System.h>
 #include <ftk/GPU/Texture.h>
@@ -77,11 +75,7 @@ namespace tl
         {
             //! See tl::getLayerNegative().
             int32_t negative = 0;
-            //! See tl::getLayerNormalize().
-            int32_t normalize = 0;
-            int32_t pad[2] = { 0, 0 };
-            float normalizeLow[4] = { 0.F, 0.F, 0.F, 0.F };
-            float normalizeScale[4] = { 1.F, 1.F, 1.F, 1.F };
+            int32_t pad[3] = { 0, 0, 0 };
         };
 
         struct DisplayUniforms
@@ -209,8 +203,6 @@ namespace tl
 
             OCIOOptions ocioOptions;
             LUTOptions lutOptions;
-            // The ranges of the images last drawn, for normalizing them.
-            ImageRangeCache ranges;
             std::vector<LookItem> look;
             //! The files applied to a layer, from the two above.
             std::vector<LookItem> layerFiles;

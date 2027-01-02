@@ -7,6 +7,7 @@
 #include <array>
 #include <cmath>
 #include <cstring>
+#include <functional>
 #include <future>
 #include <limits>
 #include <vector>
@@ -15,8 +16,6 @@ namespace tl
 {
     namespace
     {
-        const size_t cacheMax = 16;
-
         // A half float as a float.
         float fromHalf(uint16_t value)
         {
@@ -332,6 +331,99 @@ namespace tl
         return out;
     }
 
+    std::optional<ImageRange> getImageColorRange(
+        const std::shared_ptr<ftk::Image>& value,
+        float apart)
+    {
+        std::optional<ImageRange> out;
+        if (!value ||
+            !value->isValid() ||
+            !value->getData() ||
+            ftk::ImageType::RGBA_F32 != value->getType() ||
+            value->getInfo().layout.endian != ftk::getEndian())
+        {
+            return out;
+        }
+        const ftk::ImageInfo& info = value->getInfo();
+        const size_t stride = info.getByteCount() / info.size.h;
+        const auto each = [&info, &value, stride](const std::function<void(float)>& f)
+        {
+            for (int y = 0; y < info.size.h; ++y)
+            {
+                const float* p = reinterpret_cast<const float*>(value->getData() + y * stride);
+                for (int x = 0; x < info.size.w; ++x, p += 4)
+                {
+                    for (int c = 0; c < 3; ++c)
+                    {
+                        if (std::isfinite(p[c]))
+                        {
+                            f(p[c]);
+                        }
+                    }
+                }
+            }
+        };
+        bool any = false;
+        float min = 0.F;
+        float max = 0.F;
+        each(
+            [&any, &min, &max](float v)
+            {
+                min = any ? std::min(min, v) : v;
+                max = any ? std::max(max, v) : v;
+                any = true;
+            });
+        if (!any)
+        {
+            return out;
+        }
+        // The greatest of what is below the greatest, and the least of
+        // what is above the least.
+        std::optional<float> below;
+        std::optional<float> above;
+        each(
+            [min, max, &below, &above](float v)
+            {
+                if (v < max && (!below.has_value() || v > *below))
+                {
+                    below = v;
+                }
+                if (v > min && (!above.has_value() || v < *above))
+                {
+                    above = v;
+                }
+            });
+        float low = min;
+        float high = max;
+        if (below.has_value() && above.has_value())
+        {
+            // Both ends apart from what is between them, which neither
+            // can be told to be from the whole extent: each is most of
+            // it.
+            const float inner = *below - *above;
+            if (inner > 0.F &&
+                (max - *below) > apart * inner &&
+                (*above - min) > apart * inner)
+            {
+                low = *above;
+                high = *below;
+            }
+            else
+            {
+                if (*below > low && (high - *below) > apart * (*below - low))
+                {
+                    high = *below;
+                }
+                if (*above < high && (*above - low) > apart * (high - *above))
+                {
+                    low = *above;
+                }
+            }
+        }
+        out = ImageRange{ low, high };
+        return out;
+    }
+
     ImageHistogram getImageHistogram(
         const std::shared_ptr<ftk::Image>& value,
         const ImageRange& range,
@@ -379,32 +471,5 @@ namespace tl
             }
         }
         return out;
-    }
-
-    ImageRanges ImageRangeCache::get(const std::shared_ptr<ftk::Image>& value)
-    {
-        if (!value)
-        {
-            return ImageRanges();
-        }
-        // An image that has gone may have another at its address.
-        for (auto i = _items.begin(); i != _items.end(); ++i)
-        {
-            if (i->key == value.get() && i->image.lock() == value)
-            {
-                _items.splice(_items.begin(), _items, i);
-                return _items.front().ranges;
-            }
-        }
-        Item item;
-        item.image = value;
-        item.key = value.get();
-        item.ranges = getImageRanges(value);
-        _items.push_front(item);
-        while (_items.size() > cacheMax)
-        {
-            _items.pop_back();
-        }
-        return _items.front().ranges;
     }
 }

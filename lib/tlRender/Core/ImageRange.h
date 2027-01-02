@@ -8,7 +8,6 @@
 #include <ftk/Core/Image.h>
 
 #include <array>
-#include <list>
 #include <optional>
 #include <vector>
 
@@ -43,6 +42,17 @@ namespace tl
     //! the YUV and packed types.
     TL_CORE_API ImageRanges getImageRanges(const std::shared_ptr<ftk::Image>&);
 
+    //! Get the range of an RGBA_F32 image's red, green and blue taken
+    //! together, for setting levels by. A value at either end that stands
+    //! apart is left out: one that is farther from the rest than so many
+    //! times the rest's own extent, such as the ten billion a renderer
+    //! writes for depth where there is nothing. A picture of two values
+    //! has nothing apart. Unset for an image of another type, or with
+    //! nothing finite in it.
+    TL_CORE_API std::optional<ImageRange> getImageColorRange(
+        const std::shared_ptr<ftk::Image>&,
+        float apart = 1000.F);
+
     //! How many of an image's pixels have each value: a count for each of
     //! so many equal steps across a range, for each of red, green and blue.
     struct TL_CORE_API_TYPE ImageHistogram
@@ -64,22 +74,4 @@ namespace tl
         const std::shared_ptr<ftk::Image>&,
         const ImageRange&,
         size_t steps = 256);
-
-    //! The ranges of the images last asked about, so that an image drawn
-    //! more than once is read once.
-    class TL_CORE_API_TYPE ImageRangeCache
-    {
-    public:
-        //! Get the ranges of an image.
-        TL_CORE_API ImageRanges get(const std::shared_ptr<ftk::Image>&);
-
-    private:
-        struct Item
-        {
-            std::weak_ptr<ftk::Image> image;
-            const ftk::Image* key = nullptr;
-            ImageRanges ranges;
-        };
-        std::list<Item> _items;
-    };
 }

@@ -22,8 +22,8 @@ namespace tl
         private:
             void _types();
             void _notFinite();
-            void _cache();
             void _histogram();
+            void _colorRange();
             void _large();
         };
     }

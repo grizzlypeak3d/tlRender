@@ -694,8 +694,7 @@ namespace tl
             // color management or without: the negative, and the files of
             // the LUT and the look.
             const bool negative = displayOptions.negative;
-            const bool normalize = displayOptions.normalize;
-            const bool layerPass = sceneLinear || negative || normalize || !p.layerFiles.empty();
+            const bool layerPass = sceneLinear || negative || !p.layerFiles.empty();
 
             // Draw a layer image, through its files and its input's conversion
             // to linear where there is either. That is a second pass: the
@@ -703,7 +702,7 @@ namespace tl
             // and the intermediate is copied through the layer shader into
             // whatever was bound. The caller's blend state applies to the
             // copy, so fades behave as they would have.
-            const auto drawLayerImage = [this, &offscreenBufferSize, &transform, colorBuffer, layerPass, negative, normalize](
+            const auto drawLayerImage = [this, &offscreenBufferSize, &transform, colorBuffer, layerPass, negative](
                 const std::shared_ptr<ftk::Image>& image,
                 const ftk::Box2I& box,
                 const ftk::Color4F& color,
@@ -716,11 +715,7 @@ namespace tl
                 {
                     shader = _layerShader(
                         input,
-                        getLayerNegative(negative, imageOptions.alphaBlend),
-                        getLayerNormalize(
-                            normalize,
-                            normalize ? p.ranges.get(image) : ImageRanges(),
-                            imageOptions.alphaBlend));
+                        getLayerNegative(negative, imageOptions.alphaBlend));
                 }
                 if (shader)
                 {

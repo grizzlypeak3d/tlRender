@@ -3,8 +3,6 @@
 
 #include <tlRender/GL/RenderPrivate.h>
 
-#include <tlRender/Timeline/ColorShaders.h>
-
 #include <ftk/GL/Init.h>
 #include <ftk/GL/GL.h>
 #include <ftk/GL/Util.h>
@@ -723,8 +721,7 @@ namespace tl
 
         std::shared_ptr<ftk::gl::Shader> Render::_layerShader(
             const std::string& input,
-            int negative,
-            const LayerNormalize& normalize)
+            int negative)
         {
             FTK_P();
             std::string name = "layer:";
@@ -758,9 +755,6 @@ namespace tl
             out->bind();
             out->setUniform("textureSampler", 0);
             out->setUniform("negative", negative);
-            out->setUniform("normalize", normalize.mode);
-            out->setUniform("normalizeLow", normalize.low);
-            out->setUniform("normalizeScale", normalize.scale);
 #if defined(TLRENDER_OCIO)
             if (p.layerBound)
             {

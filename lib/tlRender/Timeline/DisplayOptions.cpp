@@ -267,7 +267,6 @@ namespace tl
     void to_json(nlohmann::json& json, const DisplayOptions& in)
     {
         json["Channels"] = to_string(in.channels);
-        json["Normalize"] = in.normalize;
         json["Negative"] = in.negative;
         json["AspectRatio"] = in.aspectRatio;
         json["Mirror"] = in.mirror;
@@ -324,11 +323,6 @@ namespace tl
     void from_json(const nlohmann::json& json, DisplayOptions& out)
     {
         from_string(json.at("Channels").get<std::string>(), out.channels);
-        // Not in what was written before there was one.
-        if (json.contains("Normalize"))
-        {
-            json.at("Normalize").get_to(out.normalize);
-        }
         json.at("Negative").get_to(out.negative);
         json.at("Mirror").get_to(out.mirror);
         json.at("AspectRatio").get_to(out.aspectRatio);

@@ -275,16 +275,6 @@ namespace tl
         const std::string& call)
     {
         return
-            "    if (" + uniforms + "normalize != 0)\n"
-            "    {\n"
-            "        outColor.rgb =\n"
-            "            (outColor.rgb - " + uniforms + "normalizeLow.rgb *\n"
-            "            (2 == " + uniforms + "normalize ? outColor.a : 1.0)) *\n"
-            "            " + uniforms + "normalizeScale.rgb;\n"
-            "        outColor.a =\n"
-            "            (outColor.a - " + uniforms + "normalizeLow.a) *\n"
-            "            " + uniforms + "normalizeScale.a;\n"
-            "    }\n"
             "    if (" + uniforms + "negative != 0)\n"
             "    {\n"
             "        outColor.rgb = (2 == " + uniforms + "negative ? outColor.a : 1.0) - outColor.rgb;\n"
@@ -295,36 +285,6 @@ namespace tl
     int getLayerNegative(bool negative, ftk::AlphaBlend alphaBlend)
     {
         return negative ? (ftk::AlphaBlend::Premultiplied == alphaBlend ? 2 : 1) : 0;
-    }
-
-    LayerNormalize getLayerNormalize(
-        bool normalize,
-        const ImageRanges& ranges,
-        ftk::AlphaBlend alphaBlend)
-    {
-        LayerNormalize out;
-        if (normalize)
-        {
-            bool any = false;
-            for (size_t c = 0; c < ranges.channels.size(); ++c)
-            {
-                if (const auto& range = ranges.channels[c])
-                {
-                    const float width = range->max - range->min;
-                    if (width > 0.F && std::isfinite(width))
-                    {
-                        out.low[c] = range->min;
-                        out.scale[c] = 1.F / width;
-                        any = true;
-                    }
-                }
-            }
-            if (any)
-            {
-                out.mode = ftk::AlphaBlend::Premultiplied == alphaBlend ? 2 : 1;
-            }
-        }
-        return out;
     }
 
     std::string getDisplayShaderBody(

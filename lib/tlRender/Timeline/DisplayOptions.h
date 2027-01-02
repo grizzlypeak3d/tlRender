@@ -182,16 +182,8 @@ namespace tl
         //! The channels shown: the color, or one of red, green, blue and
         //! alpha as gray. Applied last, after the color management.
         ftk::ChannelDisplay channels    = ftk::ChannelDisplay::Color;
-        //! Whether each channel of a picture is stretched to zero to one
-        //! by its own range, the least of its values to zero and the
-        //! greatest to one, for looking at data that is not a picture as
-        //! it stands, such as depth, positions or object IDs. The alpha is
-        //! a channel like the others. The ranges are found for each frame.
-        //! Applied before everything else, to pictures whose pixels are in
-        //! memory and are not YUV.
-        bool                normalize   = false;
         //! Whether the color is inverted, one minus each of red, green and
-        //! blue. Applied before the other adjustments.
+        //! blue. Applied first, before the other adjustments.
         bool                negative    = false;
         //! How the picture is mirrored: across (x), down (y), or both.
         ftk::ImageMirror    mirror;

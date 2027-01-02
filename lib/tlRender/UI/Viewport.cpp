@@ -63,7 +63,6 @@ namespace tl
                 {
                     const DisplayOptions defaults;
                     i.channels = defaults.channels;
-                    i.normalize = defaults.normalize;
                     i.negative = defaults.negative;
                     i.color = defaults.color;
                     i.levels = defaults.levels;
@@ -87,6 +86,25 @@ namespace tl
                 for (auto& i : out)
                 {
                     i.levelsInput = true;
+                }
+                return out;
+            }
+
+            // The image options for the same: each pixel of the small
+            // picture is one of the large one's, not a mix of several,
+            // so a value that stands apart from the rest still does.
+            std::vector<ftk::ImageOptions> getLevelsImageOptions(
+                const std::vector<ftk::ImageOptions>& value)
+            {
+                std::vector<ftk::ImageOptions> out = value;
+                if (out.empty())
+                {
+                    out.push_back(ftk::ImageOptions());
+                }
+                for (auto& i : out)
+                {
+                    i.imageFilters.minify = ftk::ImageFilter::Nearest;
+                    i.imageFilters.magnify = ftk::ImageFilter::Nearest;
                 }
                 return out;
             }
@@ -1853,7 +1871,7 @@ namespace tl
                         render->drawVideo(
                             p.videoFrame,
                             boxes,
-                            p.imageOptions->get(),
+                            getLevelsImageOptions(p.imageOptions->get()),
                             getLevelsDisplayOptions(p.displayOptions->get()),
                             compareOptions,
                             ftk::ImageType::RGBA_F32);
@@ -2293,7 +2311,7 @@ namespace tl
                         render->drawVideo(
                             p.videoFrame,
                             boxes,
-                            p.imageOptions->get(),
+                            getLevelsImageOptions(p.imageOptions->get()),
                             getLevelsDisplayOptions(p.displayOptions->get()),
                             compareOptions,
                             ftk::ImageType::RGBA_F32);

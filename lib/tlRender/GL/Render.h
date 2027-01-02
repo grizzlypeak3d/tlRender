@@ -13,8 +13,6 @@
 
 namespace tl
 {
-    struct LayerNormalize;
-
     //! Timeline OpenGL support
     namespace gl
     {
@@ -181,8 +179,7 @@ namespace tl
 #endif // TLRENDER_OCIO
             std::shared_ptr<ftk::gl::Shader> _layerShader(
                 const std::string& input,
-                int negative,
-                const LayerNormalize&);
+                int negative);
 
             void _drawVideoA(
                 const std::vector<VideoFrame>&,

@@ -32,8 +32,8 @@ namespace tl
         {
             _types();
             _notFinite();
-            _cache();
             _histogram();
+            _colorRange();
             _large();
         }
 
@@ -240,27 +240,6 @@ namespace tl
             }
         }
 
-        void ImageRangeTest::_cache()
-        {
-            // An image asked about again is not read again: its pixels
-            // changed in place give the range it had.
-            ImageRangeCache cache;
-            auto image = ftk::Image::create(2, 1, ftk::ImageType::L_U8);
-            image->getData()[0] = 0;
-            image->getData()[1] = 255;
-            const auto first = cache.get(image);
-            image->getData()[1] = 51;
-            const auto again = cache.get(image);
-            FTK_CHECK(first.channels[0].has_value() && first == again);
-            // Another image is read for itself.
-            auto other = ftk::Image::create(2, 1, ftk::ImageType::L_U8);
-            other->getData()[0] = 0;
-            other->getData()[1] = 51;
-            const auto range = cache.get(other).channels[0];
-            FTK_CHECK(range.has_value() && close(range->max, .2F));
-            FTK_CHECK(ImageRanges() == cache.get(nullptr));
-        }
-
         void ImageRangeTest::_histogram()
         {
             // Each channel counted in the step its value is in, what is
@@ -292,6 +271,64 @@ namespace tl
             FTK_CHECK(getImageHistogram(
                 ftk::Image::create(4, 1, ftk::ImageType::RGBA_U8), range, 4).channels[0].empty());
             FTK_CHECK(getImageHistogram(nullptr, range, 4).channels[0].empty());
+        }
+
+        void ImageRangeTest::_colorRange()
+        {
+            const auto image = [](const std::vector<float>& values)
+            {
+                auto out = ftk::Image::create(
+                    static_cast<int>(values.size()), 1, ftk::ImageType::RGBA_F32);
+                float* p = reinterpret_cast<float*>(out->getData());
+                for (size_t i = 0; i < values.size(); ++i)
+                {
+                    p[i * 4 + 0] = values[i];
+                    p[i * 4 + 1] = values[i];
+                    p[i * 4 + 2] = values[i];
+                    // The alpha is not a part of it.
+                    p[i * 4 + 3] = -1000000.F;
+                }
+                return out;
+            };
+            const auto check = [this, &image](
+                const std::vector<float>& values,
+                float min,
+                float max)
+            {
+                const auto range = getImageColorRange(image(values));
+                FTK_CHECK(range.has_value());
+                if (range.has_value())
+                {
+                    _print(ftk::Format("Color range: {0} - {1}").arg(range->min).arg(range->max));
+                    FTK_CHECK(close(range->min, min));
+                    FTK_CHECK(close(range->max, max));
+                }
+            };
+            // The red, green and blue together.
+            check({ .2F, .5F, .9F }, .2F, .9F);
+            // A depth picture: what is there, and ten billion where
+            // nothing is, which is left out.
+            check({ 5.F, 20.F, 60.F, 10000000000.F, 10000000000.F }, 5.F, 60.F);
+            // The same at the other end, and at both.
+            check({ -10000000000.F, 5.F, 20.F, 60.F }, 5.F, 60.F);
+            check({ -10000000000.F, 5.F, 20.F, 60.F, 10000000000.F }, 5.F, 60.F);
+            // A value that is far, but not that far, is a part of it.
+            check({ 0.F, 1.F, 40.F }, 0.F, 40.F);
+            // Two values have nothing apart from the rest: a mask is zero
+            // to one, and so is a picture of one value and a far one.
+            check({ 0.F, 1.F }, 0.F, 1.F);
+            check({ 0.F, 10000000000.F }, 0.F, 10000000000.F);
+            // One value.
+            check({ 3.F, 3.F }, 3.F, 3.F);
+
+            // What is not finite is left out, and a picture of nothing
+            // else has no range, nor has one of another type.
+            check({ .2F, std::numeric_limits<float>::infinity(), .9F }, .2F, .9F);
+            FTK_CHECK(!getImageColorRange(
+                image({ std::numeric_limits<float>::quiet_NaN() })).has_value());
+            FTK_CHECK(!getImageColorRange(
+                ftk::Image::create(2, 1, ftk::ImageType::RGBA_U8)).has_value());
+            FTK_CHECK(!getImageColorRange(nullptr).has_value());
         }
 
         void ImageRangeTest::_large()
