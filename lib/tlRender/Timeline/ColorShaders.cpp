@@ -20,7 +20,7 @@ namespace tl
         {
             out.colorMatrix = color(options.color);
         }
-        out.levelsEnabled = options.levels.enabled;
+        out.levelsEnabled = options.levelsInput ? 2 : (options.levels.enabled ? 1 : 0);
         // The high values are the white points, so the shaders are given
         // the ranges' widths: they divide by the one and multiply by the
         // other. A range with no width is given a little.
@@ -351,6 +351,10 @@ namespace tl
             "    {\n"
             "        outColor = applyColorMatrix(outColor, " + u + "colorAdd.rgb, " + u + "colorMatrix);\n"
             "    }\n"
+            // The rest is left out of a picture that is taken only as
+            // far as the levels.
+            "    if (" + u + "levelsEnabled != 2)\n"
+            "    {\n"
             "    if (" + u + "levelsEnabled != 0)\n"
             "    {\n"
             "        outColor = applyLevels(\n"
@@ -387,7 +391,8 @@ namespace tl
                 "\n";
         }
         out +=
-            "    outColor = applyChannels(outColor, " + u + "channels);\n";
+            "    outColor = applyChannels(outColor, " + u + "channels);\n"
+            "    }\n";
         return out;
     }
 }

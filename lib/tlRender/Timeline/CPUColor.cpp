@@ -167,7 +167,10 @@ namespace tl
                         v.colorMatrix.get(row, 3) * in[3];
                 }
             }
-            if (v.levelsEnabled)
+            // A picture taken only as far as the levels stops here.
+            if (2 == v.levelsEnabled)
+                continue;
+            if (1 == v.levelsEnabled)
             {
                 c[0] = levelsChannel(c[0], v);
                 c[1] = levelsChannel(c[1], v);
@@ -186,6 +189,9 @@ namespace tl
                 c[2] = softClipChannel(c[2], v.softClip);
             }
         }
+
+        if (2 == v.levelsEnabled)
+            return;
 
         processors(p.after);
 

@@ -262,6 +262,17 @@ namespace tl
                 .def_prop_ro(
                     "observeScopePicture",
                     &Viewport::observeScopePicture)
+                .def_prop_rw(
+                    "levelsPictureSize",
+                    &Viewport::getLevelsPictureSize,
+                    &Viewport::setLevelsPictureSize,
+                    "The size of the picture kept for the levels, or a size "
+                    "that is not valid, the default, for none: the whole "
+                    "picture as the levels are given it, read back for "
+                    "each frame.")
+                .def_prop_ro(
+                    "observeLevelsPicture",
+                    &Viewport::observeLevelsPicture)
                 .def(
                     "pick",
                     &Viewport::pick,

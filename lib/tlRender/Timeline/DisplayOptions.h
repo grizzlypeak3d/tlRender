@@ -205,6 +205,14 @@ namespace tl
         //! The soft clip.
         SoftClip            softClip;
 
+        //! Whether the picture is taken only as far as the levels: through
+        //! what comes before them, and not through them or anything after,
+        //! the exposure, the soft clip, the display transform, the LUT and
+        //! the channels. For a picture that is measured to set the levels
+        //! by. Runtime state rather than a setting, so it is not
+        //! serialized.
+        bool                levelsInput = false;
+
         //! Per item override of the OCIO input color space; empty uses
         //! OCIOOptions::input. Runtime state resolved per file rather
         //! than a setting, so it is not serialized.

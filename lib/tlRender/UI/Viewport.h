@@ -429,6 +429,22 @@ namespace tl
             //! the color buffer and RGBA_F32 otherwise. See drawWaveform().
             TL_UI_API std::shared_ptr<ftk::IObservable<std::shared_ptr<ftk::Image> > > observeScopePicture() const;
 
+            //! Get the size of the picture kept for the levels.
+            TL_UI_API const ftk::Size2I& getLevelsPictureSize() const;
+
+            //! Set the size of the picture kept for the levels, or a size
+            //! that is not valid, the default, for none. It is the whole
+            //! picture as the levels are given it: through the comparison
+            //! and the color that comes before them, and not through them
+            //! or what follows (DisplayOptions::levelsInput). It is drawn
+            //! and read back for each frame, as the picture for scopes is.
+            TL_UI_API void setLevelsPictureSize(const ftk::Size2I&);
+
+            //! Observe the picture kept for the levels, RGBA_F32, its
+            //! values not clamped: a histogram of it is of what the levels
+            //! act on.
+            TL_UI_API std::shared_ptr<ftk::IObservable<std::shared_ptr<ftk::Image> > > observeLevelsPicture() const;
+
             ///@}
 
             //! \name Input
@@ -514,6 +530,7 @@ namespace tl
             void _sampleUpdate(bool drawn = false);
             void _sampleFollowView();
             void _scopeRead();
+            void _levelsRead();
 
             FTK_PRIVATE();
         };

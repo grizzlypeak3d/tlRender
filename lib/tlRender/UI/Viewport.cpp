@@ -74,6 +74,23 @@ namespace tl
                 return out;
             }
 
+            // The display options for the picture the levels are set by:
+            // taken only as far as them.
+            std::vector<DisplayOptions> getLevelsDisplayOptions(
+                const std::vector<DisplayOptions>& value)
+            {
+                std::vector<DisplayOptions> out = value;
+                if (out.empty())
+                {
+                    out.push_back(DisplayOptions());
+                }
+                for (auto& i : out)
+                {
+                    i.levelsInput = true;
+                }
+                return out;
+            }
+
             // The sRGB curve, carried on past one and mirrored below zero,
             // as the shaders have it.
             float toLinear(float value)
@@ -191,8 +208,13 @@ namespace tl
             bool scopeRead = false;
             std::shared_ptr<ftk::Observable<std::shared_ptr<ftk::Image> > > scopePicture;
 
+            ftk::Size2I levelsSize;
+            bool levelsRead = false;
+            std::shared_ptr<ftk::Observable<std::shared_ptr<ftk::Image> > > levelsPicture;
+
             bool doRender = false;
             std::shared_ptr<ftk::gl::OffscreenBuffer> scopeBuffer;
+            std::shared_ptr<ftk::gl::OffscreenBuffer> levelsBuffer;
             //! The pixels the color sample is of, drawn one to one into a
             //! buffer of their own, and which pixels of the picture they
             //! are: what is read does not depend on the view or on how it
@@ -216,6 +238,7 @@ namespace tl
             std::shared_ptr<ftk::gpu::OffscreenBuffer> gpuBgBuffer;
             std::shared_ptr<ftk::gpu::OffscreenBuffer> gpuFgBuffer;
             std::shared_ptr<ftk::gpu::OffscreenBuffer> gpuScopeBuffer;
+            std::shared_ptr<ftk::gpu::OffscreenBuffer> gpuLevelsBuffer;
             std::shared_ptr<ftk::gpu::OffscreenBuffer> gpuSampleBuffer;
             std::shared_ptr<ftk::gpu::OffscreenBuffer> gpuSceneBuffer;
 #endif // TLRENDER_GPU
@@ -286,6 +309,7 @@ namespace tl
             p.colorSample = ftk::Observable<std::optional<ftk::Color4F> >::create();
             p.colorSampleScene = ftk::Observable<std::optional<ftk::Color4F> >::create();
             p.scopePicture = ftk::Observable<std::shared_ptr<ftk::Image> >::create();
+            p.levelsPicture = ftk::Observable<std::shared_ptr<ftk::Image> >::create();
         }
 
         Viewport::Viewport() :
@@ -583,6 +607,7 @@ namespace tl
                 p.pick->setIfChanged(std::nullopt);
                 p.colorSample->setIfChanged(std::nullopt);
                 p.colorSampleScene->setIfChanged(std::nullopt);
+                p.levelsPicture->setIfChanged(nullptr);
                 p.sampleRenderPos.reset();
                 p.sampleBlock.reset();
                 p.sampleBlockAsked.reset();
@@ -1429,6 +1454,11 @@ namespace tl
                 p.scopeRead = false;
                 _scopeRead();
             }
+            if (p.levelsRead)
+            {
+                p.levelsRead = false;
+                _levelsRead();
+            }
         }
 
         bool Viewport::_isOwnFrame() const
@@ -1784,6 +1814,54 @@ namespace tl
                     else
                     {
                         p.scopeBuffer.reset();
+                    }
+
+                    // Draw the picture the levels are set by: all of it,
+                    // as far as the levels, in floating point so that it
+                    // is not clamped.
+                    if (p.levelsSize.isValid() && renderSize.isValid())
+                    {
+                        const ftk::gl::TextureType levelsType = ftk::gl::getRenderableType(
+                            ftk::gl::getTextureType(ftk::ImageType::RGBA_F32));
+                        if (ftk::gl::doCreate(
+                            p.levelsBuffer,
+                            p.levelsSize,
+                            levelsType,
+                            offscreenBufferOptions))
+                        {
+                            p.levelsBuffer = ftk::gl::OffscreenBuffer::create(
+                                p.levelsSize,
+                                levelsType,
+                                offscreenBufferOptions);
+                        }
+                        ftk::gl::OffscreenBufferBinding binding(p.levelsBuffer);
+                        render->setRenderSize(p.levelsSize);
+                        render->setViewport(ftk::Box2I(0, 0, p.levelsSize.w, p.levelsSize.h));
+                        render->clearViewport(ftk::Color4F(0.F, 0.F, 0.F, 0.F));
+                        render->setTransform(
+                            ftk::ortho(
+                                0.F,
+                                static_cast<float>(p.levelsSize.w),
+                                static_cast<float>(p.levelsSize.h),
+                                0.F,
+                                -1.F,
+                                1.F) *
+                            ftk::scale(ftk::V3F(
+                                p.levelsSize.w / static_cast<float>(renderSize.w),
+                                p.levelsSize.h / static_cast<float>(renderSize.h),
+                                1.F)));
+                        render->drawVideo(
+                            p.videoFrame,
+                            boxes,
+                            p.imageOptions->get(),
+                            getLevelsDisplayOptions(p.displayOptions->get()),
+                            compareOptions,
+                            ftk::ImageType::RGBA_F32);
+                        p.levelsRead = true;
+                    }
+                    else
+                    {
+                        p.levelsBuffer.reset();
                     }
 
                     // Draw the pixels the color sample is of, one to one,
@@ -2183,6 +2261,47 @@ namespace tl
                     else
                     {
                         p.gpuScopeBuffer.reset();
+                    }
+
+                    // The picture the levels are set by, as with OpenGL.
+                    if (p.levelsSize.isValid() && renderSize.isValid())
+                    {
+                        const ftk::gpu::BufferType levelsType = ftk::gpu::BufferType::RGBA_F32;
+                        if (!p.gpuLevelsBuffer ||
+                            p.gpuLevelsBuffer->getSize() != p.levelsSize ||
+                            p.gpuLevelsBuffer->getType() != levelsType)
+                        {
+                            p.gpuLevelsBuffer = ftk::gpu::OffscreenBuffer::create(
+                                system,
+                                p.levelsSize,
+                                levelsType);
+                        }
+                        TargetScope scope(gpuRender, p.gpuLevelsBuffer);
+                        render->setRenderSize(p.levelsSize);
+                        render->setTransform(
+                            ftk::ortho(
+                                0.F,
+                                static_cast<float>(p.levelsSize.w),
+                                static_cast<float>(p.levelsSize.h),
+                                0.F,
+                                -1.F,
+                                1.F) *
+                            ftk::scale(ftk::V3F(
+                                p.levelsSize.w / static_cast<float>(renderSize.w),
+                                p.levelsSize.h / static_cast<float>(renderSize.h),
+                                1.F)));
+                        render->drawVideo(
+                            p.videoFrame,
+                            boxes,
+                            p.imageOptions->get(),
+                            getLevelsDisplayOptions(p.displayOptions->get()),
+                            compareOptions,
+                            ftk::ImageType::RGBA_F32);
+                        p.levelsRead = true;
+                    }
+                    else
+                    {
+                        p.gpuLevelsBuffer.reset();
                     }
 
                     // The pixels the color sample is of, as with OpenGL.
@@ -2870,6 +2989,63 @@ namespace tl
         std::shared_ptr<ftk::IObservable<std::shared_ptr<ftk::Image> > > Viewport::observeScopePicture() const
         {
             return _p->scopePicture;
+        }
+
+        const ftk::Size2I& Viewport::getLevelsPictureSize() const
+        {
+            return _p->levelsSize;
+        }
+
+        void Viewport::setLevelsPictureSize(const ftk::Size2I& value)
+        {
+            FTK_P();
+            if (value == p.levelsSize)
+                return;
+            p.levelsSize = value;
+            if (!p.levelsSize.isValid())
+            {
+                p.levelsRead = false;
+                p.levelsPicture->setIfChanged(nullptr);
+            }
+            p.doRender = true;
+            setDrawUpdate();
+        }
+
+        std::shared_ptr<ftk::IObservable<std::shared_ptr<ftk::Image> > > Viewport::observeLevelsPicture() const
+        {
+            return _p->levelsPicture;
+        }
+
+        void Viewport::_levelsRead()
+        {
+            FTK_P();
+            const ftk::ImageInfo info(p.levelsSize, ftk::ImageType::RGBA_F32);
+            std::shared_ptr<ftk::Image> picture;
+            try
+            {
+#if defined(TLRENDER_GPU)
+                if (p.gpuLevelsBuffer)
+                {
+                    if (p.gpuLevelsBuffer->getSize() == info.size)
+                    {
+                        picture = p.gpuLevelsBuffer->read(info);
+                    }
+                }
+                else
+#endif // TLRENDER_GPU
+                if (p.levelsBuffer && p.levelsBuffer->getSize() == info.size)
+                {
+                    picture = p.levelsBuffer->read(info);
+                }
+            }
+            catch (const std::exception& e)
+            {
+                if (auto context = getContext())
+                {
+                    context->log("tl::ui::Viewport", e.what(), ftk::LogType::Error);
+                }
+            }
+            p.levelsPicture->setAlways(picture);
         }
 
         void Viewport::_scopeRead()

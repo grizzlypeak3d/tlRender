@@ -78,6 +78,11 @@ namespace tl
                 corrections.exposure.exposure = .5F;
                 corrections.softClip.enabled = true;
                 corrections.softClip.value = .2F;
+                // Taken only as far as the levels: they, and what is
+                // after them, are left out.
+                DisplayOptions levelsInput = corrections;
+                levelsInput.channels = ftk::ChannelDisplay::Red;
+                levelsInput.levelsInput = true;
                 DisplayOptions negative;
                 negative.negative = true;
                 DisplayOptions channels = negative;
@@ -104,6 +109,8 @@ namespace tl
 
                 cases.push_back({ "nothing", {}, {}, {}, {} });
                 cases.push_back({ "corrections", {}, {}, {}, corrections });
+                cases.push_back({ "corrections, as far as the levels", {}, {}, {}, levelsInput });
+                cases.push_back({ "LUT, look, as far as the levels", {}, lut, look, levelsInput });
                 cases.push_back({ "negative and channels", {}, {}, {}, channels });
                 cases.push_back({ "LUT", {}, lut, {}, {} });
                 cases.push_back({ "LUT before", {}, pre, {}, {} });
@@ -138,6 +145,7 @@ namespace tl
                     cases.push_back({ input, ocio, {}, {}, {} });
                     cases.push_back({ input + ", LUT before", ocio, pre, {}, {} });
                     cases.push_back({ input + ", LUT before, corrections", ocio, pre, {}, corrections });
+                    cases.push_back({ input + ", LUT before, as far as the levels", ocio, pre, {}, levelsInput });
                     // A LUT after the configuration magnifies what OCIO's
                     // shaders differ by: this sRGB curve is about 13 times
                     // as steep near black, where the corrections leave some

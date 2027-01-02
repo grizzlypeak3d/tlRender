@@ -67,7 +67,9 @@ namespace tl
         bool      colorEnabled    = false;
         ftk::V3F  colorAdd;
         ftk::M44F colorMatrix;
-        bool      levelsEnabled   = false;
+        //! Zero for none, one for the levels, and two for a picture that
+        //! is taken only as far as them: DisplayOptions::levelsInput.
+        int       levelsEnabled   = 0;
         float     levelsInLow     = 0.F;
         //! The width of the input range, Levels::inHigh less inLow, which
         //! the value is divided by; never zero.
